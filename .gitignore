@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+*.tsbuildinfo
+.env*
+!.env.example
+data/
+.aistudio/
+.vercel/
+DRAFT_firestore.rules
+tmp/
