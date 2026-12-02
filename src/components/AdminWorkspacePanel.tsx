@@ -10,12 +10,14 @@ import {
   FolderOpen,
   HardDriveUpload,
   Inbox,
+  Layers,
   Mail,
   MessageCircle,
   Presentation,
   RefreshCw,
   Send,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -44,11 +46,14 @@ import {
 import {
   WorkspaceUnauthorizedError,
   appendToGoogleDoc,
+  batchSyncAllDeadlinesToCalendar,
+  buildConsumerOrderReportEmail,
   createConsultationCalendarEvent,
   createProjectConceptSlides,
   createProjectGoogleDoc,
   createStudioPortfolioSlides,
   deleteCalendarEvent,
+  ensureProjectDriveSubfolder,
   ensureStudioDriveAndSheet,
   getGmailMessageDetail,
   getGoogleDocPreview,
@@ -56,6 +61,9 @@ import {
   listCalendarEvents,
   listGmailMessages,
   listStudioDriveFiles,
+  resolveProjectDocs,
+  runFullWorkspaceBatchSync,
+  sendConsumerOrderReportGmail,
   sendGmailMessage,
   syncStudioDataToSheets,
   uploadPdfToDrive,
@@ -64,6 +72,7 @@ import {
 import type {
   CalendarEventItem,
   DriveFileItem,
+  GmailDispatchLog,
   GmailMessageDetail,
   GmailMessageSummary,
   GoogleDocPreview,
@@ -126,7 +135,7 @@ export function AdminWorkspacePanel({
 
   // Docs & Slides State
   const [docProjectId, setDocProjectId] = useState<string>('');
-  const [docKind, setDocKind] = useState<'brief' | 'contract'>('brief');
+  const [appendTargetKind, setAppendTargetKind] = useState<'brief' | 'contract'>('brief');
   const [appendHeading, setAppendHeading] = useState('Catatan Progres & Revisi Studio');
   const [appendBody, setAppendBody] = useState('');
   const [docPreview, setDocPreview] = useState<GoogleDocPreview | null>(null);
@@ -146,6 +155,7 @@ export function AdminWorkspacePanel({
   const [consultDuration, setConsultDuration] = useState(45);
   const [consultNotes, setConsultNotes] = useState('');
   const [consultInviteClient, setConsultInviteClient] = useState(true);
+  const [consultIncludeMeet, setConsultIncludeMeet] = useState(true);
 
   // Gmail State
   const [gmailMessages, setGmailMessages] = useState<GmailMessageSummary[]>([]);
@@ -273,7 +283,7 @@ export function AdminWorkspacePanel({
       const bankLine = siteContent?.settings?.studioBankAccount
         ? `${siteContent.settings.studioBankName} ${siteContent.settings.studioBankAccount} a.n. ${siteContent.settings.studioBankHolder || 'PrangArt Lab Studio'}`
         : 'silakan konfirmasi rekening tujuan kepada kami';
-      const linkedDoc = workspaceConfig?.projectDocIds?.[proj.id];
+      const { briefDoc, contractDoc } = resolveProjectDocs(workspaceConfig, proj.id);
       const linkedSlide = workspaceConfig?.projectSlideIds?.[proj.id];
 
       if (tpl === 'dp') {
@@ -284,9 +294,12 @@ export function AdminWorkspacePanel({
             `• Paket: ${proj.serviceLineLabel} · ${proj.packageName} (${proj.durasi})`,
             `• Nominal DP 50%: *${formatRupiah(proj.dpAmount)}*`,
             `• Rekening Resmi: ${bankLine}`,
+            contractDoc ? `• SPK Kontrak (Google Docs): ${contractDoc.url}` : '',
             '',
             'Setelah transfer, mohon kirim konfirmasi melalui Ruang Klien agar produksi segera kami jalankan. Terima kasih.',
-          ].join('\n')
+          ]
+            .filter(Boolean)
+            .join('\n')
         );
       } else if (tpl === 'pelunasan') {
         setWaMessage(
@@ -305,6 +318,7 @@ export function AdminWorkspacePanel({
             `• Tahap Saat Ini: *${proj.productionStatus}*`,
             `• Target Finishing: ${proj.finishingDate ? formatDateShortID(proj.finishingDate) : 'Menyesuaikan jadwal studio'}`,
             proj.finishingNotes ? `• Catatan Studio: ${proj.finishingNotes}` : '',
+            briefDoc ? `• Referensi Brief (Google Docs): ${briefDoc.url}` : '',
             '',
             'Silakan cek detail atau sampaikan catatan revisi melalui Ruang Klien PrangArt Lab maupun balasan WhatsApp ini.',
           ]
@@ -314,10 +328,11 @@ export function AdminWorkspacePanel({
       } else if (tpl === 'share_links') {
         const lines = [
           `Halo ${proj.clientName}, berikut tautan dokumen & materi karya *"${proj.judul}"* (${proj.id}) dari PrangArt Lab Studio:`,
-          linkedDoc ? `• Google Docs (${linkedDoc.kind === 'brief' ? 'Brief' : 'SPK'}): ${linkedDoc.url}` : '',
+          briefDoc ? `• Naskah Brief Produksi (Google Docs): ${briefDoc.url}` : '',
+          contractDoc ? `• Surat Perjanjian / SPK (Google Docs): ${contractDoc.url}` : '',
           linkedSlide ? `• Google Slides Konsep Karya: ${linkedSlide.url}` : '',
           proj.masterFileUrl ? `• Tautan Master File: ${proj.masterFileUrl}` : '',
-          !linkedDoc && !linkedSlide && !proj.masterFileUrl
+          !briefDoc && !contractDoc && !linkedSlide && !proj.masterFileUrl
             ? '• Materi produksi sedang kami siapkan dan akan segera kami perbarui di Ruang Klien.'
             : '',
           '',
@@ -342,7 +357,7 @@ export function AdminWorkspacePanel({
         );
       }
     },
-    [consultDate, consultDuration, consultTime, siteContent?.settings, workspaceConfig?.projectDocIds, workspaceConfig?.projectSlideIds]
+    [consultDate, consultDuration, consultTime, siteContent?.settings, workspaceConfig]
   );
 
   useEffect(() => {
@@ -482,14 +497,35 @@ export function AdminWorkspacePanel({
     [adminProjects]
   );
 
+  const pendingOrderReportProjects = useMemo(
+    () =>
+      adminProjects.filter((p) => {
+        const email = (p.contactEmail || p.clientEmail || '').trim();
+        return Boolean(email && email.includes('@')) && !workspaceConfig?.sentOrderReportIds?.[p.id];
+      }),
+    [adminProjects, workspaceConfig?.sentOrderReportIds]
+  );
+
   const selectedDocProject = useMemo(
     () => adminProjects.find((p) => p.id === docProjectId) || null,
     [adminProjects, docProjectId]
   );
 
-  const linkedProjectDoc = selectedDocProject
-    ? workspaceConfig?.projectDocIds?.[selectedDocProject.id] || null
-    : null;
+  const { briefDoc: linkedBriefDoc, contractDoc: linkedContractDoc } = useMemo(
+    () =>
+      selectedDocProject
+        ? resolveProjectDocs(workspaceConfig, selectedDocProject.id)
+        : { briefDoc: null, contractDoc: null },
+    [workspaceConfig, selectedDocProject]
+  );
+
+  const appendTargetDoc = useMemo(() => {
+    if (appendTargetKind === 'contract') {
+      return linkedContractDoc || linkedBriefDoc;
+    }
+    return linkedBriefDoc || linkedContractDoc;
+  }, [appendTargetKind, linkedBriefDoc, linkedContractDoc]);
+
   const linkedProjectSlide = selectedDocProject
     ? workspaceConfig?.projectSlideIds?.[selectedDocProject.id] || null
     : null;
@@ -579,7 +615,8 @@ export function AdminWorkspacePanel({
             activeToken,
             cfg.spreadsheetId!,
             adminProjects,
-            registeredClients
+            registeredClients,
+            cfg
           );
           await saveWorkspaceConfig({
             ...cfg,
@@ -587,7 +624,7 @@ export function AdminWorkspacePanel({
           });
           showToast(
             'Spreadsheet Tersinkron',
-            `${result.syncedProjects} proyek dan ${result.syncedClients} klien berhasil ditulis ke Google Sheets.`,
+            `${result.syncedProjects} proyek dan ${result.syncedClients} klien berhasil ditulis dengan format rapi di Google Sheets.`,
             'success'
           );
           if (cfg.driveFolderId) {
@@ -596,6 +633,57 @@ export function AdminWorkspacePanel({
           }
         } catch (err) {
           handleWorkspaceError(err, 'Gagal menyinkronkan data ke Google Spreadsheet.');
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
+  const requestFullBatchSync = () => {
+    openConfirmation({
+      title: 'Jalankan Sinkronisasi Massal Google Workspace?',
+      description:
+        'Seluruh ekosistem Google Workspace studio akan disinkronkan dalam satu proses terformat rapi.',
+      details: [
+        '1. Memastikan Folder Google Drive studio & subfolder proyek siap.',
+        '2. Membuat Google Docs Brief & SPK terpisah bagi proyek yang belum memilikinya (maks. 12 proyek terbaru per batch).',
+        `3. Menyinkronkan & memformat otomatis 3 tab Spreadsheet (${adminProjects.length} proyek, ${registeredClients.length} klien, kolom tautan Brief/SPK/Slides).`,
+        `4. Menyinkronkan ${projectsWithDeadline.length} jadwal deadline finishing ke Google Calendar.`,
+        '5. Mengarsipkan PDF Buku Rekap Studio terbaru ke Google Drive.',
+      ],
+      confirmLabel: 'Sinkronkan Semua Sekaligus',
+      onConfirm: async () => {
+        const activeToken = token || getWorkspaceAccessToken();
+        if (!activeToken) {
+          setNeedsAuth(true);
+          return;
+        }
+        setBusyAction('batch_sync');
+        try {
+          const res = await runFullWorkspaceBatchSync(activeToken, {
+            projects: adminProjects,
+            clients: registeredClients,
+            settings: siteContent?.settings,
+            existingConfig: workspaceConfig,
+            createMissingDocs: true,
+            createMissingSlides: false,
+            archiveMasterRecapPdf: true,
+          });
+          await saveWorkspaceConfig(res.config);
+          showToast(
+            'Sinkronisasi Massal Selesai',
+            `${res.syncedProjects} proyek & ${res.syncedDeadlines} deadline tersinkron, ${res.createdDocs} Docs baru dibuat.`,
+            'success'
+          );
+          if (res.config.driveFolderId && section === 'sheets_drive') {
+            const files = await listStudioDriveFiles(activeToken, res.config.driveFolderId);
+            setDriveFiles(files);
+          } else if (section === 'calendar') {
+            await loadCalendarEvents();
+          }
+        } catch (err) {
+          handleWorkspaceError(err, 'Gagal menjalankan sinkronisasi massal Google Workspace.');
         } finally {
           setBusyAction(null);
         }
@@ -707,54 +795,85 @@ export function AdminWorkspacePanel({
 
   // ================= GOOGLE DOCS & GOOGLE SLIDES MUTATIONS =================
 
-  const requestCreateGoogleDoc = () => {
+  const requestCreateGoogleDoc = (kindToCreate: 'brief' | 'contract') => {
     if (!selectedDocProject) {
       showToast('Pilih Proyek', 'Pilih proyek terlebih dahulu sebelum membuat Google Docs.', 'warning');
       return;
     }
-    const label = docKind === 'brief' ? 'Naskah Brief Produksi & Sinopsis' : 'Draf Surat Perjanjian Kerja (SPK)';
+    const label =
+      kindToCreate === 'brief'
+        ? 'Naskah Brief Produksi & Sinopsis'
+        : 'Surat Perjanjian Kerja (SPK) Terpisah';
     openConfirmation({
       title: `Buat ${label} di Google Docs?`,
       description:
-        'Dokumen Google Docs baru yang dapat langsung diedit bersama akan dibuat dan disimpan ke folder Google Drive PrangArt Lab Studio.',
+        'Dokumen Google Docs baru akan dibuat di subfolder proyek Drive studio dan disimpan terpisah dari dokumen jenis lainnya.',
       details: [
         `Proyek: ${selectedDocProject.judul} (${selectedDocProject.id})`,
         `Klien: ${selectedDocProject.clientName}`,
-        `Format: Google Docs (.gdoc)`,
+        `Slot Simpan: ${kindToCreate === 'brief' ? 'Dokumen Brief Produksi' : 'Dokumen SPK Kontrak'}`,
       ],
-      confirmLabel: 'Buat Google Doc',
+      confirmLabel: kindToCreate === 'brief' ? 'Buat Docs Brief' : 'Buat Docs SPK',
       onConfirm: async () => {
         const activeToken = token || getWorkspaceAccessToken();
         if (!activeToken) {
           setNeedsAuth(true);
           return;
         }
-        setBusyAction('create_doc');
+        setBusyAction(`create_doc_${kindToCreate}`);
         try {
           const cfg =
             workspaceConfig?.driveFolderId && workspaceConfig?.spreadsheetId
               ? workspaceConfig
               : await ensureStudioDriveAndSheet(activeToken, workspaceConfig);
 
+          let targetFolderId = cfg.driveFolderId;
+          let nextFolders = cfg.projectDriveFolderIds || {};
+          if (cfg.driveFolderId) {
+            const sub = await ensureProjectDriveSubfolder(
+              activeToken,
+              cfg.driveFolderId,
+              selectedDocProject,
+              nextFolders[selectedDocProject.id]
+            );
+            targetFolderId = sub.id;
+            nextFolders = { ...nextFolders, [selectedDocProject.id]: sub };
+          }
+
           const docRef = await createProjectGoogleDoc(activeToken, {
             project: selectedDocProject,
-            docKind,
+            docKind: kindToCreate,
             settings: siteContent?.settings,
-            folderId: cfg.driveFolderId,
+            folderId: targetFolderId,
           });
 
-          await saveWorkspaceConfig({
+          const patch: Record<string, unknown> = {
             ...cfg,
+            projectDriveFolderIds: nextFolders,
             projectDocIds: {
               ...(workspaceConfig?.projectDocIds || {}),
               [selectedDocProject.id]: docRef,
             },
-          });
+          };
+          if (kindToCreate === 'brief') {
+            patch.projectBriefDocs = {
+              ...(workspaceConfig?.projectBriefDocs || {}),
+              [selectedDocProject.id]: docRef,
+            };
+          } else {
+            patch.projectContractDocs = {
+              ...(workspaceConfig?.projectContractDocs || {}),
+              [selectedDocProject.id]: docRef,
+            };
+          }
+
+          await saveWorkspaceConfig(patch);
+          setAppendTargetKind(kindToCreate);
 
           const preview = await getGoogleDocPreview(activeToken, docRef.id);
           setDocPreview(preview);
           setSlidesPreview(null);
-          showToast('Google Doc Dibuat', `${docRef.title} berhasil dibuat di Google Docs.`, 'success');
+          showToast('Google Doc Dibuat', `${docRef.title} berhasil disimpan terpisah.`, 'success');
         } catch (err) {
           handleWorkspaceError(err, 'Gagal membuat dokumen Google Docs.');
         } finally {
@@ -766,8 +885,8 @@ export function AdminWorkspacePanel({
 
   const requestAppendToGoogleDoc = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!linkedProjectDoc) {
-      showToast('Dokumen Belum Ada', 'Buat Google Doc untuk proyek ini terlebih dahulu.', 'warning');
+    if (!appendTargetDoc) {
+      showToast('Dokumen Belum Ada', 'Buat Google Doc Brief atau SPK untuk proyek ini terlebih dahulu.', 'warning');
       return;
     }
     if (!appendHeading.trim() || !appendBody.trim()) {
@@ -776,8 +895,9 @@ export function AdminWorkspacePanel({
     }
     openConfirmation({
       title: 'Tambahkan Catatan ke Google Docs?',
-      description: `Teks baru akan ditambahkan ke bagian akhir dokumen "${linkedProjectDoc.title}".`,
+      description: `Teks baru akan ditambahkan ke bagian akhir dokumen "${appendTargetDoc.title}".`,
       details: [
+        `Target Dokumen: ${appendTargetDoc.title}`,
         `Judul Bagian: ${appendHeading.trim()}`,
         `Isi: ${appendBody.trim().slice(0, 140)}${appendBody.trim().length > 140 ? '…' : ''}`,
       ],
@@ -792,7 +912,7 @@ export function AdminWorkspacePanel({
         try {
           const updatedPreview = await appendToGoogleDoc(
             activeToken,
-            linkedProjectDoc.id,
+            appendTargetDoc.id,
             appendHeading,
             appendBody
           );
@@ -855,14 +975,28 @@ export function AdminWorkspacePanel({
               ? workspaceConfig
               : await ensureStudioDriveAndSheet(activeToken, workspaceConfig);
 
+          let targetFolderId = cfg.driveFolderId;
+          let nextFolders = cfg.projectDriveFolderIds || {};
+          if (cfg.driveFolderId) {
+            const sub = await ensureProjectDriveSubfolder(
+              activeToken,
+              cfg.driveFolderId,
+              selectedDocProject,
+              nextFolders[selectedDocProject.id]
+            );
+            targetFolderId = sub.id;
+            nextFolders = { ...nextFolders, [selectedDocProject.id]: sub };
+          }
+
           const slideRef = await createProjectConceptSlides(activeToken, {
             project: selectedDocProject,
             settings: siteContent?.settings,
-            folderId: cfg.driveFolderId,
+            folderId: targetFolderId,
           });
 
           await saveWorkspaceConfig({
             ...cfg,
+            projectDriveFolderIds: nextFolders,
             projectSlideIds: {
               ...(workspaceConfig?.projectSlideIds || {}),
               [selectedDocProject.id]: slideRef,
@@ -1003,6 +1137,44 @@ export function AdminWorkspacePanel({
     });
   };
 
+  const requestBatchSyncDeadlines = () => {
+    if (projectsWithDeadline.length === 0) {
+      showToast('Tidak Ada Deadline', 'Belum ada proyek dengan Tanggal Finishing.', 'warning');
+      return;
+    }
+    openConfirmation({
+      title: 'Sinkronkan Semua Deadline Produksi ke Google Calendar?',
+      description: `Sebanyak ${projectsWithDeadline.length} agenda deadline proyek akan dibuat atau diperbarui secara massal di Google Calendar studio.`,
+      details: projectsWithDeadline
+        .slice(0, 5)
+        .map((p) => `• ${p.judul} — ${formatDateShortID(p.finishingDate)} (${p.clientName})`),
+      confirmLabel: `Sinkronkan ${projectsWithDeadline.length} Deadline`,
+      onConfirm: async () => {
+        const activeToken = token || getWorkspaceAccessToken();
+        if (!activeToken) {
+          setNeedsAuth(true);
+          return;
+        }
+        setBusyAction('cal_batch');
+        try {
+          const res = await batchSyncAllDeadlinesToCalendar(
+            activeToken,
+            projectsWithDeadline,
+            workspaceConfig?.syncedEventIds || {},
+            workspaceConfig?.calendarId || 'primary'
+          );
+          await saveWorkspaceConfig({ syncedEventIds: res.syncedEventIds });
+          showToast('Deadline Tersinkron Massal', `${res.syncedCount} jadwal deadline diperbarui di Google Calendar.`, 'success');
+          await loadCalendarEvents();
+        } catch (err) {
+          handleWorkspaceError(err, 'Gagal menyinkronkan semua deadline ke Google Calendar.');
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
   const requestCreateConsultation = (e: React.FormEvent) => {
     e.preventDefault();
     if (!consultTitle.trim() || !consultClientName.trim() || !consultDate || !consultTime) {
@@ -1016,6 +1188,7 @@ export function AdminWorkspacePanel({
         `Judul: [Konsultasi PrangArt Lab] ${consultTitle.trim()}`,
         `Klien: ${consultClientName.trim()}`,
         `Waktu: ${consultDate} pukul ${consultTime} WITA (${consultDuration} menit)`,
+        consultIncludeMeet ? 'Link video Google Meet akan dibuat otomatis' : 'Tanpa link Google Meet otomatis',
         consultInviteClient && consultClientEmail
           ? `Undangan Kalender akan dikirim ke: ${consultClientEmail}`
           : 'Tanpa undangan email peserta otomatis',
@@ -1029,7 +1202,7 @@ export function AdminWorkspacePanel({
         }
         setBusyAction('create_consult');
         try {
-          await createConsultationCalendarEvent(
+          const ev = await createConsultationCalendarEvent(
             activeToken,
             {
               title: consultTitle.trim(),
@@ -1041,10 +1214,17 @@ export function AdminWorkspacePanel({
               clientWa: consultClientWa.trim(),
               notes: consultNotes.trim(),
               inviteClient: consultInviteClient,
+              includeGoogleMeet: consultIncludeMeet,
             },
             workspaceConfig?.calendarId || 'primary'
           );
-          showToast('Konsultasi Dijadwalkan', 'Sesi konsultasi klien berhasil ditambahkan ke Google Calendar.', 'success');
+          showToast(
+            'Konsultasi Dijadwalkan',
+            ev.hangoutLink
+              ? 'Sesi konsultasi & link Google Meet berhasil ditambahkan ke Google Calendar.'
+              : 'Sesi konsultasi klien berhasil ditambahkan ke Google Calendar.',
+            'success'
+          );
           setConsultNotes('');
           await loadCalendarEvents();
         } catch (err) {
@@ -1134,10 +1314,126 @@ export function AdminWorkspacePanel({
             subject: emailSubject,
             bodyText: emailBody,
           });
+          const proj = adminProjects.find((p) => p.id === emailProjectId);
+          const logEntry: GmailDispatchLog = {
+            id: `gmail-${Date.now()}`,
+            projectId: proj?.id || 'manual',
+            recipientEmail: emailTo.trim(),
+            recipientName: proj?.clientName || emailTo.trim(),
+            kind: 'manual',
+            subject: emailSubject.trim(),
+            sentAt: new Date().toISOString(),
+          };
+          const prevLogs = Array.isArray(workspaceConfig?.gmailDispatchLogs)
+            ? workspaceConfig.gmailDispatchLogs
+            : [];
+          await saveWorkspaceConfig({
+            gmailDispatchLogs: [logEntry, ...prevLogs].slice(0, 30),
+          });
           showToast('Email Terkirim', `Email berhasil dikirim ke ${emailTo.trim()} melalui Gmail.`, 'success');
           await loadGmailInbox();
         } catch (err) {
           handleWorkspaceError(err, 'Gagal mengirim email melalui Gmail.');
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
+  const requestSendSingleOrderReportGmail = (proj: Project) => {
+    const previewEmail = buildConsumerOrderReportEmail(proj, siteContent?.settings, workspaceConfig);
+    if (!previewEmail.to || !previewEmail.to.includes('@')) {
+      showToast('Email Klien Kosong', 'Pesanan ini belum memiliki alamat email klien yang valid.', 'warning');
+      return;
+    }
+    openConfirmation({
+      title: `Kirim Laporan Pesanan ke ${proj.clientName} via Gmail?`,
+      description:
+        'Laporan ringkas data pesanan, DP 50%, rekening studio, spesifikasi, serta tautan Docs/Slides (jika tersedia) akan dikirim ke email konsumen.',
+      details: [
+        `Kepada: ${previewEmail.to}`,
+        `Subjek: ${previewEmail.subject}`,
+        `Karya: ${proj.judul} (${proj.id})`,
+      ],
+      confirmLabel: 'Kirim Laporan via Gmail',
+      onConfirm: async () => {
+        const activeToken = token || getWorkspaceAccessToken();
+        if (!activeToken) {
+          setNeedsAuth(true);
+          return;
+        }
+        setBusyAction(`gmail_report_${proj.id}`);
+        try {
+          const { logEntry } = await sendConsumerOrderReportGmail(
+            activeToken,
+            proj,
+            siteContent?.settings,
+            workspaceConfig
+          );
+          const prevSent = workspaceConfig?.sentOrderReportIds || {};
+          const prevLogs = Array.isArray(workspaceConfig?.gmailDispatchLogs)
+            ? workspaceConfig.gmailDispatchLogs
+            : [];
+          await saveWorkspaceConfig({
+            sentOrderReportIds: { ...prevSent, [proj.id]: logEntry.sentAt },
+            gmailDispatchLogs: [logEntry, ...prevLogs].slice(0, 30),
+          });
+          showToast('Laporan Terkirim', `Laporan pesanan dikirim ke ${logEntry.recipientEmail}.`, 'success');
+          await loadGmailInbox();
+        } catch (err) {
+          handleWorkspaceError(err, 'Gagal mengirim laporan pesanan via Gmail.');
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
+  const requestSendBatchOrderReportsGmail = () => {
+    const targets = pendingOrderReportProjects.slice(0, 10);
+    if (targets.length === 0) return;
+    openConfirmation({
+      title: `Kirim ${targets.length} Laporan Konsumen via Gmail?`,
+      description:
+        'Setiap klien di antrean pasca-pengisian data pesanan akan menerima satu email laporan ringkas yang terpersonalisasi dan dicatat agar tidak terkirim ganda.',
+      details: targets.map((p) => `• ${p.clientName} (${p.contactEmail || p.clientEmail}) — ${p.judul}`),
+      confirmLabel: `Kirim ${targets.length} Email Sekarang`,
+      onConfirm: async () => {
+        const activeToken = token || getWorkspaceAccessToken();
+        if (!activeToken) {
+          setNeedsAuth(true);
+          return;
+        }
+        setBusyAction('gmail_batch_reports');
+        try {
+          const nextSent: Record<string, string> = { ...(workspaceConfig?.sentOrderReportIds || {}) };
+          const newLogs: GmailDispatchLog[] = [];
+          for (const proj of targets) {
+            const { logEntry } = await sendConsumerOrderReportGmail(
+              activeToken,
+              proj,
+              siteContent?.settings,
+              workspaceConfig
+            );
+            nextSent[proj.id] = logEntry.sentAt;
+            newLogs.push(logEntry);
+          }
+          const prevLogs = Array.isArray(workspaceConfig?.gmailDispatchLogs)
+            ? workspaceConfig.gmailDispatchLogs
+            : [];
+          await saveWorkspaceConfig({
+            sentOrderReportIds: nextSent,
+            gmailDispatchLogs: [...newLogs, ...prevLogs].slice(0, 30),
+          });
+          showToast(
+            'Laporan Massal Terkirim',
+            `${newLogs.length} email laporan konsumen berhasil dikirim via Gmail.`,
+            'success'
+          );
+          await loadGmailInbox();
+        } catch (err) {
+          handleWorkspaceError(err, 'Sebagian atau seluruh laporan gagal dikirim via Gmail.');
         } finally {
           setBusyAction(null);
         }
@@ -1293,6 +1589,18 @@ export function AdminWorkspacePanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {token && !needsAuth && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={requestFullBatchSync}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>{busyAction === 'batch_sync' ? 'Menyinkronkan Semua...' : 'Sinkronkan Semua Sekaligus'}</span>
+            </button>
+          )}
+
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             {(
               [
@@ -1643,23 +1951,23 @@ export function AdminWorkspacePanel({
       {/* SECTION 2: GOOGLE DOCS & GOOGLE SLIDES */}
       {!isGoogleAuthRequiredSection && section === 'docs_slides' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Creators & Appender */}
+          {/* Left: Separated Brief & SPK Creators, Appender, and Slides */}
           <div className="lg:col-span-5 space-y-6">
             {/* Project Google Docs Card */}
             <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div>
                   <h3 className="text-base font-display font-bold text-slate-950 dark:text-slate-100">
-                    Google Docs Proyek Karya
+                    Google Docs Brief &amp; SPK Terpisah
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Buat naskah Brief Produksi atau draf SPK resmi yang dapat langsung diedit bersama di Google Docs.
+                    Naskah Brief Produksi dan SPK Kontrak Karya disimpan pada dua dokumen Google Docs terpisah per proyek.
                   </p>
                 </div>
                 <FileText className="w-5 h-5 text-indigo-600 shrink-0" />
               </div>
 
-              <div className="space-y-3 text-xs">
+              <div className="space-y-4 text-xs">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Pilih Proyek</label>
                   <select
@@ -1676,89 +1984,200 @@ export function AdminWorkspacePanel({
                   </select>
                 </div>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Template Google Docs</label>
-                  <select
-                    value={docKind}
-                    onChange={(e) => setDocKind(e.target.value as 'brief' | 'contract')}
-                    className={inputCls}
+                {/* Slot 1: Brief Produksi */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      1. Naskah Brief Produksi
+                    </span>
+                    <span className={`font-mono text-[11px] font-semibold ${linkedBriefDoc ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'}`}>
+                      {linkedBriefDoc ? 'Tersedia' : 'Belum Dibuat'}
+                    </span>
+                  </div>
+
+                  {linkedBriefDoc ? (
+                    <>
+                      <div className="text-slate-600 dark:text-slate-400 truncate">{linkedBriefDoc.title}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={loadingPreview}
+                          onClick={() => void handlePreviewGoogleDoc(linkedBriefDoc.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500 cursor-pointer"
+                        >
+                          Pratinjau
+                        </button>
+                        <a
+                          href={safeExternalUrl(linkedBriefDoc.url) || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 font-semibold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1 hover:underline"
+                        >
+                          <span>Buka Brief</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(linkedBriefDoc.url).catch(() => {});
+                            showToast('Tautan Disalin', 'Link Google Docs Brief disalin ke clipboard.', 'success');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Salin</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            jumpToWhatsAppWithShareLink('Naskah Brief Produksi (Google Docs)', linkedBriefDoc.url, selectedDocProject?.id)
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>WA</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    disabled={busyAction !== null || !selectedDocProject}
+                    onClick={() => requestCreateGoogleDoc('brief')}
+                    className={`w-full px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                      linkedBriefDoc
+                        ? 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-indigo-500'
+                        : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                    }`}
                   >
-                    <option value="brief">Naskah Brief Produksi &amp; Sinopsis</option>
-                    <option value="contract">Draf Surat Perjanjian Kerja (SPK)</option>
-                  </select>
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    <span>
+                      {busyAction === 'create_doc_brief'
+                        ? 'Membuat Brief...'
+                        : linkedBriefDoc
+                        ? 'Buat Versi Baru Brief Produksi'
+                        : 'Buat Dokumen Brief Produksi'}
+                    </span>
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={busyAction !== null || !selectedDocProject}
-                  onClick={requestCreateGoogleDoc}
-                  className="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <FilePlus2 className="w-3.5 h-3.5" />
-                  <span>{busyAction === 'create_doc' ? 'Membuat Google Doc...' : 'Buat Dokumen Google Docs'}</span>
-                </button>
-
-                {linkedProjectDoc && (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
-                    <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {linkedProjectDoc.title}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={loadingPreview}
-                        onClick={() => void handlePreviewGoogleDoc(linkedProjectDoc.id)}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500 cursor-pointer"
-                      >
-                        Pratinjau Isi
-                      </button>
-                      <a
-                        href={safeExternalUrl(linkedProjectDoc.url) || '#'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1 hover:underline"
-                      >
-                        <span>Buka Docs</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          jumpToWhatsAppWithShareLink('Google Docs Karya', linkedProjectDoc.url, selectedDocProject?.id)
-                        }
-                        className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <MessageCircle className="w-3 h-3" />
-                        <span>Kirim WA</span>
-                      </button>
-                    </div>
-
-                    <form onSubmit={requestAppendToGoogleDoc} className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                      <span className="block font-semibold text-slate-700 dark:text-slate-300">
-                        Tambahkan Catatan ke Google Doc Ini
-                      </span>
-                      <input
-                        value={appendHeading}
-                        onChange={(e) => setAppendHeading(e.target.value)}
-                        className={inputCls}
-                        placeholder="Judul bagian tambahan..."
-                      />
-                      <textarea
-                        rows={2}
-                        value={appendBody}
-                        onChange={(e) => setAppendBody(e.target.value)}
-                        className={inputCls}
-                        placeholder="Tulis catatan revisi atau pembaruan progres untuk ditambahkan..."
-                      />
-                      <button
-                        type="submit"
-                        disabled={busyAction !== null}
-                        className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                      >
-                        Tambahkan ke Akhir Dokumen
-                      </button>
-                    </form>
+                {/* Slot 2: SPK Kontrak Karya */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      2. SPK Kontrak Karya Resmi
+                    </span>
+                    <span className={`font-mono text-[11px] font-semibold ${linkedContractDoc ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'}`}>
+                      {linkedContractDoc ? 'Tersedia' : 'Belum Dibuat'}
+                    </span>
                   </div>
+
+                  {linkedContractDoc ? (
+                    <>
+                      <div className="text-slate-600 dark:text-slate-400 truncate">{linkedContractDoc.title}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={loadingPreview}
+                          onClick={() => void handlePreviewGoogleDoc(linkedContractDoc.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500 cursor-pointer"
+                        >
+                          Pratinjau
+                        </button>
+                        <a
+                          href={safeExternalUrl(linkedContractDoc.url) || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 font-semibold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1 hover:underline"
+                        >
+                          <span>Buka SPK</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(linkedContractDoc.url).catch(() => {});
+                            showToast('Tautan Disalin', 'Link Google Docs SPK disalin ke clipboard.', 'success');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Salin</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            jumpToWhatsAppWithShareLink('Surat Perjanjian / SPK (Google Docs)', linkedContractDoc.url, selectedDocProject?.id)
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>WA</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    disabled={busyAction !== null || !selectedDocProject}
+                    onClick={() => requestCreateGoogleDoc('contract')}
+                    className={`w-full px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                      linkedContractDoc
+                        ? 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-indigo-500'
+                        : 'bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900'
+                    }`}
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    <span>
+                      {busyAction === 'create_doc_contract'
+                        ? 'Membuat SPK...'
+                        : linkedContractDoc
+                        ? 'Buat Versi Baru SPK Kontrak'
+                        : 'Buat Dokumen SPK Kontrak'}
+                    </span>
+                  </button>
+                </div>
+
+                {(linkedBriefDoc || linkedContractDoc) && (
+                  <form onSubmit={requestAppendToGoogleDoc} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        Tambahkan Catatan ke Google Docs
+                      </span>
+                      {linkedBriefDoc && linkedContractDoc && (
+                        <select
+                          value={appendTargetKind}
+                          onChange={(e) => setAppendTargetKind(e.target.value as 'brief' | 'contract')}
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-[11px] font-semibold"
+                        >
+                          <option value="brief">Target: Brief</option>
+                          <option value="contract">Target: SPK</option>
+                        </select>
+                      )}
+                    </div>
+                    <input
+                      value={appendHeading}
+                      onChange={(e) => setAppendHeading(e.target.value)}
+                      className={inputCls}
+                      placeholder="Judul bagian tambahan..."
+                    />
+                    <textarea
+                      rows={2}
+                      value={appendBody}
+                      onChange={(e) => setAppendBody(e.target.value)}
+                      className={inputCls}
+                      placeholder="Tulis catatan revisi atau pembaruan progres untuk ditambahkan..."
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyAction !== null}
+                      className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      Tambahkan ke Akhir {appendTargetDoc?.kind === 'contract' ? 'SPK' : 'Brief'}
+                    </button>
+                  </form>
                 )}
               </div>
             </div>
@@ -1815,6 +2234,16 @@ export function AdminWorkspacePanel({
                         <span>Buka Slides</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(linkedProjectSlide.url).catch(() => {});
+                          showToast('Link Slides Disalin', 'Tautan Google Slides disalin ke clipboard.', 'success');
+                        }}
+                        className="text-slate-600 dark:text-slate-300 font-semibold cursor-pointer"
+                      >
+                        Salin
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -2121,15 +2550,26 @@ export function AdminWorkspacePanel({
                   />
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={consultInviteClient}
-                    onChange={(e) => setConsultInviteClient(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span>Undang email klien ke event Google Calendar</span>
-                </label>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={consultInviteClient}
+                      onChange={(e) => setConsultInviteClient(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Undang email klien ke event Google Calendar</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={consultIncludeMeet}
+                      onChange={(e) => setConsultIncludeMeet(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Buat tautan video conference Google Meet otomatis</span>
+                  </label>
+                </div>
 
                 <button
                   type="submit"
@@ -2143,11 +2583,23 @@ export function AdminWorkspacePanel({
 
             {/* Deadline Produksi Proyek */}
             <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
-              <h3 className="text-sm font-display font-bold text-slate-950 dark:text-slate-100">
-                Sinkron Deadline Produksi ({projectsWithDeadline.length})
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-display font-bold text-slate-950 dark:text-slate-100">
+                  Sinkron Deadline Produksi ({projectsWithDeadline.length})
+                </h3>
+                {projectsWithDeadline.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={requestBatchSyncDeadlines}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {busyAction === 'cal_batch' ? 'Menyinkronkan...' : 'Sinkron Semua'}
+                  </button>
+                )}
+              </div>
               <p className="text-xs text-slate-500">
-                Proyek yang sudah memiliki Tanggal Finishing dapat langsung disinkronkan ke Google Calendar.
+                Proyek yang sudah memiliki Tanggal Finishing dapat disinkronkan satu per satu atau serentak ke Google Calendar.
               </p>
 
               {projectsWithDeadline.length === 0 ? (
@@ -2219,6 +2671,17 @@ export function AdminWorkspacePanel({
                       <div className="font-mono text-indigo-600 dark:text-indigo-400 tabular-nums">
                         {ev.start.dateTime ? formatDateTimeID(ev.start.dateTime) : `Sepanjang hari · ${ev.start.date || '-'}`}
                       </div>
+                      {ev.hangoutLink && (
+                        <a
+                          href={safeExternalUrl(ev.hangoutLink) || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>Gabung Google Meet</span>
+                        </a>
+                      )}
                       {ev.description && (
                         <p className="text-slate-500 whitespace-pre-line line-clamp-3">{ev.description}</p>
                       )}
@@ -2252,22 +2715,85 @@ export function AdminWorkspacePanel({
         </div>
       )}
 
-      {/* SECTION 4: GMAIL INBOX & CLIENT NOTIFICATIONS */}
+      {/* SECTION 4: GMAIL INBOX, CONSUMER REPORTS & CLIENT NOTIFICATIONS */}
       {!isGoogleAuthRequiredSection && section === 'gmail' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Composer */}
-          <form
-            onSubmit={requestSendGmail}
-            className="lg:col-span-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
-          >
-            <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="text-base font-display font-bold text-slate-950 dark:text-slate-100">
-                Kirim Notifikasi Email Klien
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Pilih proyek untuk mengisi template otomatis, lalu konfirmasi sebelum dikirim melalui Gmail.
-              </p>
+        <div className="space-y-6">
+          {/* Post-Order Consumer Email Report Dispatch Queue */}
+          <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-display font-bold text-slate-950 dark:text-slate-100">
+                  Antrean Laporan Konsumen Pasca-Pengisian Data &amp; Pesanan ({pendingOrderReportProjects.length})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Kirim ringkasan data pesanan, tagihan DP 50%, spesifikasi karya, dan tautan Google Docs/Slides langsung ke email konsumen via Gmail.
+                </p>
+              </div>
+              {pendingOrderReportProjects.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={requestSendBatchOrderReportsGmail}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {busyAction === 'gmail_batch_reports'
+                      ? 'Mengirim Laporan...'
+                      : `Kirim Semua Laporan Baru (${Math.min(pendingOrderReportProjects.length, 10)})`}
+                  </span>
+                </button>
+              )}
             </div>
+
+            {pendingOrderReportProjects.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <span>Semua pesanan yang memiliki email klien valid telah menerima laporan pesanan via Gmail.</span>
+                <span className="font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
+                  Terkirim: {Object.keys(workspaceConfig?.sentOrderReportIds || {}).length} pesanan
+                </span>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-60 overflow-y-auto">
+                {pendingOrderReportProjects.slice(0, 8).map((proj) => (
+                  <div key={proj.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-semibold text-slate-950 dark:text-slate-100 truncate">
+                        {proj.judul} · <span className="font-mono text-indigo-600 dark:text-indigo-400">{proj.id}</span>
+                      </div>
+                      <div className="text-slate-500 truncate">
+                        {proj.clientName} · {proj.contactEmail || proj.clientEmail} · {formatRupiah(proj.totalPrice)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => requestSendSingleOrderReportGmail(proj)}
+                      className="px-3.5 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-800 bg-white dark:bg-slate-950 text-indigo-700 dark:text-indigo-300 hover:border-indigo-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Kirim Laporan Email</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left: Composer */}
+            <form
+              onSubmit={requestSendGmail}
+              className="lg:col-span-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
+            >
+              <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h3 className="text-base font-display font-bold text-slate-950 dark:text-slate-100">
+                  Kirim Notifikasi Email Klien
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pilih proyek untuk mengisi template otomatis, lalu konfirmasi sebelum dikirim melalui Gmail.
+                </p>
+              </div>
 
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2483,6 +3009,7 @@ export function AdminWorkspacePanel({
               </div>
             )}
           </div>
+        </div>
         </div>
       )}
 

@@ -5,7 +5,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Download,
   FileText,
+  MessageCircle,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -15,10 +18,12 @@ import {
   formatDateLongID,
   formatRupiah,
   formatSecondsToMMSS,
+  normalizeWhatsAppNumber,
   parseDurationToSeconds,
   safeExternalUrl,
 } from '../lib/format';
-import type { ProjectSpecItem, ServiceLineKey } from '../types';
+import { downloadOrderDataPdf } from '../lib/pdfExport';
+import type { Project, ProjectSpecItem, ServiceLineKey } from '../types';
 import { AiSynopsisModal, type AiDramaFields, type AiQuotaInfo } from './AiSynopsisModal';
 import { ClientAuthCard } from './ClientAuthCard';
 import { OrderOptionalSpecs, type ProSegment, type StandarSegment } from './OrderOptionalSpecs';
@@ -123,6 +128,7 @@ function readSavedDraft(): SavedDraft {
 export function OrderWorkspace({ embedded = false, onSubmitted }: OrderWorkspaceProps) {
   const {
     catalog,
+    siteContent,
     clientUser,
     clientToken,
     orderPreset,
@@ -154,6 +160,7 @@ export function OrderWorkspace({ embedded = false, onSubmitted }: OrderWorkspace
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authPurpose, setAuthPurpose] = useState<'submit' | 'ai'>('submit');
   const [submitting, setSubmitting] = useState(false);
+  const [submittedProject, setSubmittedProject] = useState<Project | null>(null);
 
   // Core Identity & Project Fields
   const [sanggar, setSanggar] = useState(initialDraft.sanggar || '');
@@ -1021,7 +1028,7 @@ export function OrderWorkspace({ embedded = false, onSubmitted }: OrderWorkspace
   const executeOrderSubmit = async (payload: Record<string, unknown>) => {
     setSubmitting(true);
     try {
-      await submitOrder(payload);
+      const created = await submitOrder(payload);
       try {
         localStorage.removeItem(ORDER_DRAFT_KEY);
       } catch {
@@ -1035,7 +1042,7 @@ export function OrderWorkspace({ embedded = false, onSubmitted }: OrderWorkspace
       setSinopsis('');
       setCustomPrice('');
       setContractAgreed(false);
-      onSubmitted?.();
+      setSubmittedProject(created);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Gagal mengirim pengajuan.';
       showToast('Gagal Mengirim', msg, 'error');
@@ -1063,6 +1070,170 @@ export function OrderWorkspace({ embedded = false, onSubmitted }: OrderWorkspace
 
     await executeOrderSubmit(payload);
   };
+
+  if (submittedProject) {
+    const studioWa = normalizeWhatsAppNumber(siteContent?.settings?.studioWhatsApp);
+    const studioBank = siteContent?.settings?.studioBankAccount
+      ? `${siteContent.settings.studioBankName} ${siteContent.settings.studioBankAccount} a.n. ${siteContent.settings.studioBankHolder || 'PrangArt Lab Studio'}`
+      : 'Konfirmasi melalui Admin PrangArt Lab';
+    const orderWaMessage = [
+      `Halo PrangArt Lab Studio, saya baru saja mengirim pesanan produksi musik:`,
+      `• ID Pesanan: ${submittedProject.id}`,
+      `• Klien / Sanggar: ${submittedProject.clientName}`,
+      `• Judul Karya: *${submittedProject.judul}*`,
+      `• Layanan: ${submittedProject.serviceLineLabel} · ${submittedProject.packageName}`,
+      `• Durasi: ${submittedProject.durasi}`,
+      `• Total Kontrak: ${formatRupiah(submittedProject.totalPrice)}`,
+      `• DP 50% (Tahap I): *${formatRupiah(submittedProject.dpAmount)}*`,
+      `• WhatsApp Pemesan: ${submittedProject.clientWa}`,
+      '',
+      'Mohon informasi verifikasi & arahan langkah selanjutnya. Terima kasih!',
+    ].join('\n');
+    const waOrderUrl = studioWa
+      ? `https://wa.me/${studioWa}?text=${encodeURIComponent(orderWaMessage)}`
+      : null;
+
+    return (
+      <div
+        className={
+          embedded
+            ? 'space-y-6'
+            : 'max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14 pb-24 space-y-6'
+        }
+      >
+        <section className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-14px_rgba(15,23,42,0.09)] dark:shadow-none p-6 sm:p-8 space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 pb-5">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Pesanan Tersimpan · ID {submittedProject.id}</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-display font-bold text-slate-950 dark:text-slate-100">
+                Pengajuan &ldquo;{submittedProject.judul}&rdquo; Berhasil Dikirim
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Pesanan Anda telah tercatat di sistem PrangArt Lab dan masuk antrean laporan ringkas email (Gmail) serta arsip Google Workspace studio. Segera kirim konfirmasi lewat WhatsApp gratis di bawah ini atau pantau di Ruang Klien.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-4 space-y-1">
+              <span className="text-slate-500 block">Layanan &amp; Paket</span>
+              <strong className="text-slate-950 dark:text-slate-100 block">
+                {submittedProject.serviceLineLabel}
+              </strong>
+              <span className="text-slate-600 dark:text-slate-400 block">
+                {submittedProject.packageName} · {submittedProject.durasi}
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-4 space-y-1">
+              <span className="text-slate-500 block">Total Nilai Produksi</span>
+              <strong className="font-mono text-base text-slate-950 dark:text-slate-100 tabular-nums block">
+                {formatRupiah(submittedProject.totalPrice)}
+              </strong>
+              <span className="text-slate-600 dark:text-slate-400 block">Pelunasan 50% saat karya siap</span>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-4 space-y-1">
+              <span className="text-slate-500 block">DP 50% (Tahap I)</span>
+              <strong className="font-mono text-base text-indigo-700 dark:text-indigo-400 tabular-nums block">
+                {formatRupiah(submittedProject.dpAmount)}
+              </strong>
+              <span className="text-slate-600 dark:text-slate-400 block">{submittedProject.dpStatus}</span>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-4 space-y-1">
+              <span className="text-slate-500 block">Rekening Resmi Studio</span>
+              <strong className="text-slate-950 dark:text-slate-100 block leading-snug">{studioBank}</strong>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2 className="text-sm font-display font-bold text-slate-950 dark:text-slate-100">
+                  Konfirmasi Cepat via WhatsApp Gratis (Click-to-Chat)
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {waOrderUrl
+                    ? `Pesan ringkas berisi ID ${submittedProject.id}, paket, dan nominal DP sudah terisi otomatis — tanpa biaya tambahan.`
+                    : 'Nomor WhatsApp resmi studio belum diisi oleh Admin. Salin rincian pesan di bawah atau langsung lanjutkan ke Ruang Klien.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {waOrderUrl && (
+                <a
+                  href={waOrderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>Kirim Konfirmasi Pesanan ke WhatsApp Studio</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(orderWaMessage).catch(() => {});
+                  showToast('Teks Pesanan Disalin', 'Ringkasan pesanan siap ditempel di WhatsApp.', 'success');
+                }}
+                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <span>Salin Ringkasan Pesanan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void downloadOrderDataPdf(submittedProject, siteContent?.settings)
+                    .then(() => {
+                      showToast('PDF Diunduh', `Data pemesanan ${submittedProject.id} berhasil diunduh.`, 'success');
+                    })
+                    .catch((err: unknown) => {
+                      showToast(
+                        'Gagal Mengunduh PDF',
+                        err instanceof Error ? err.message : 'Terjadi kendala saat membuat PDF.',
+                        'error'
+                      );
+                    });
+                }}
+                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Unduh Data Pesanan (.pdf)</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setSubmittedProject(null)}
+              className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:border-indigo-400 cursor-pointer whitespace-nowrap"
+            >
+              Ajukan Pesanan Lain
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSubmittedProject(null);
+                onSubmitted?.();
+              }}
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <span>Masuk ke Ruang Klien</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   if (!catalog || !activeSvc || !activePkg) {
     return (

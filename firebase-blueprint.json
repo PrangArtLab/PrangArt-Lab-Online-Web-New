@@ -48,7 +48,7 @@
     },
     "WorkspaceConfig": {
       "title": "WorkspaceConfig",
-      "description": "Admin-only Google Drive, Sheets, Docs, Slides, Calendar, and WhatsApp Studio configuration",
+      "description": "Admin-only Google Drive, Sheets, Docs, Slides, Calendar, Gmail, and WhatsApp Studio configuration",
       "type": "object",
       "properties": {
         "driveFolderId": { "type": "string" },
@@ -62,11 +62,16 @@
         "lastDriveArchiveAt": { "type": "string", "format": "date-time" },
         "syncedEventIds": { "type": "object" },
         "projectDocIds": { "type": "object" },
+        "projectBriefDocs": { "type": "object" },
+        "projectContractDocs": { "type": "object" },
+        "projectDriveFolderIds": { "type": "object" },
         "projectSlideIds": { "type": "object" },
         "studioPortfolioDeckId": { "type": "string" },
         "studioPortfolioDeckUrl": { "type": "string" },
         "studioPortfolioDeckUpdatedAt": { "type": "string", "format": "date-time" },
         "whatsappLogs": { "type": "array" },
+        "sentOrderReportIds": { "type": "object" },
+        "gmailDispatchLogs": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       }
     },
@@ -222,6 +227,10 @@
     "/config/siteContent": {
       "schema": { "$ref": "#/entities/SiteContentDoc" },
       "description": "Public non-PII portfolio items, client testimonials, and studio contact/bank details"
+    },
+    "/admins/workspace": {
+      "schema": { "$ref": "#/entities/WorkspaceConfig" },
+      "description": "Admin-only Google Workspace & WhatsApp Studio integration metadata"
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRole" },

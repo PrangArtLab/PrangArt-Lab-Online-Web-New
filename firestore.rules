@@ -39,6 +39,76 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
+    function isValidTestConnection(d) {
+      return d.keys().hasOnly(['ok'])
+        && d.keys().hasAll(['ok'])
+        && d.ok is bool;
+    }
+
+    function isValidCatalogDoc(d) {
+      return d.keys().hasOnly(['tari', 'digital', 'transkripsi', 'updatedAt'])
+        && d.keys().hasAll(['tari', 'digital', 'transkripsi'])
+        && d.tari is map
+        && d.digital is map
+        && d.transkripsi is map
+        && (!('updatedAt' in d) || validStr(d.updatedAt, 0, 60));
+    }
+
+    function isValidSiteContentDoc(d) {
+      return d.keys().hasOnly(['portfolio', 'testimonials', 'settings', 'updatedAt'])
+        && d.keys().hasAll(['portfolio', 'testimonials', 'settings'])
+        && d.portfolio is list && d.portfolio.size() <= 100
+        && (d.portfolio.size() == 0 || d.portfolio[0] is map)
+        && d.testimonials is list && d.testimonials.size() <= 100
+        && (d.testimonials.size() == 0 || d.testimonials[0] is map)
+        && d.settings is map
+        && (!('updatedAt' in d) || validStr(d.updatedAt, 0, 60));
+    }
+
+    function isValidAdminRole(d) {
+      return d.keys().hasOnly(['uid', 'email', 'name', 'role', 'createdAt'])
+        && d.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && validStr(d.uid, 1, 128)
+        && validStr(d.email, 3, 180)
+        && (!('name' in d) || validStr(d.name, 0, 140))
+        && d.role == 'admin'
+        && (d.createdAt is timestamp || validStr(d.createdAt, 1, 60));
+    }
+
+    function isValidWorkspaceConfig(d) {
+      return d.keys().hasOnly([
+          'driveFolderId', 'driveFolderUrl', 'driveFolderName',
+          'spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle',
+          'calendarId', 'lastSheetsSyncAt', 'lastDriveArchiveAt',
+          'syncedEventIds', 'projectDocIds', 'projectBriefDocs',
+          'projectContractDocs', 'projectDriveFolderIds', 'projectSlideIds',
+          'studioPortfolioDeckId', 'studioPortfolioDeckUrl', 'studioPortfolioDeckUpdatedAt',
+          'whatsappLogs', 'sentOrderReportIds', 'gmailDispatchLogs', 'updatedAt'
+        ])
+        && (!('driveFolderId' in d) || validStr(d.driveFolderId, 1, 200))
+        && (!('driveFolderUrl' in d) || validStr(d.driveFolderUrl, 1, 1000))
+        && (!('driveFolderName' in d) || validStr(d.driveFolderName, 1, 200))
+        && (!('spreadsheetId' in d) || validStr(d.spreadsheetId, 1, 200))
+        && (!('spreadsheetUrl' in d) || validStr(d.spreadsheetUrl, 1, 1000))
+        && (!('spreadsheetTitle' in d) || validStr(d.spreadsheetTitle, 1, 240))
+        && (!('calendarId' in d) || validStr(d.calendarId, 1, 240))
+        && (!('lastSheetsSyncAt' in d) || validStr(d.lastSheetsSyncAt, 1, 60))
+        && (!('lastDriveArchiveAt' in d) || validStr(d.lastDriveArchiveAt, 1, 60))
+        && (!('syncedEventIds' in d) || d.syncedEventIds is map)
+        && (!('projectDocIds' in d) || d.projectDocIds is map)
+        && (!('projectBriefDocs' in d) || d.projectBriefDocs is map)
+        && (!('projectContractDocs' in d) || d.projectContractDocs is map)
+        && (!('projectDriveFolderIds' in d) || d.projectDriveFolderIds is map)
+        && (!('projectSlideIds' in d) || d.projectSlideIds is map)
+        && (!('studioPortfolioDeckId' in d) || validStr(d.studioPortfolioDeckId, 1, 200))
+        && (!('studioPortfolioDeckUrl' in d) || validStr(d.studioPortfolioDeckUrl, 1, 1000))
+        && (!('studioPortfolioDeckUpdatedAt' in d) || validStr(d.studioPortfolioDeckUpdatedAt, 1, 60))
+        && (!('whatsappLogs' in d) || (d.whatsappLogs is list && d.whatsappLogs.size() <= 50 && (d.whatsappLogs.size() == 0 || d.whatsappLogs[0] is map)))
+        && (!('sentOrderReportIds' in d) || d.sentOrderReportIds is map)
+        && (!('gmailDispatchLogs' in d) || (d.gmailDispatchLogs is list && d.gmailDispatchLogs.size() <= 50 && (d.gmailDispatchLogs.size() == 0 || d.gmailDispatchLogs[0] is map)))
+        && (!('updatedAt' in d) || validStr(d.updatedAt, 1, 60));
+    }
+
     function isValidUserProfile(d) {
       return d.keys().hasOnly(['id', 'uid', 'name', 'email', 'wa', 'role', 'createdAt', 'updatedAt'])
         && d.keys().hasAll(['uid', 'name', 'email', 'role', 'createdAt', 'updatedAt'])
@@ -98,7 +168,7 @@ service cloud.firestore {
         && validStr(d.productionStatus, 1, 160)
         && (!('finishingDate' in d) || d.finishingDate == null || validStr(d.finishingDate, 0, 40))
         && (!('finishingNotes' in d) || d.finishingNotes == null || validStr(d.finishingNotes, 0, 1000))
-        && d.specs is list && d.specs.size() <= 35
+        && d.specs is list && d.specs.size() <= 35 && (d.specs.size() == 0 || d.specs[0] is map)
         && (!('videoLink' in d) || d.videoLink == null || validStr(d.videoLink, 0, 1000))
         && (!('sinopsis' in d) || d.sinopsis == null || validStr(d.sinopsis, 0, 10000))
         && d.createdAt is timestamp
@@ -164,32 +234,44 @@ service cloud.firestore {
 
     // Startup connectivity probe (contains zero PII)
     match /test/{docId} {
-      allow get: if docId == 'connection';
+      allow get: if isValidId(docId) && docId == 'connection';
       allow list: if false;
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(docId)
+        && docId == 'connection'
+        && isValidTestConnection(incoming());
+      allow delete: if false;
     }
 
     // Public non-PII studio catalog & public showcase content
     match /config/{docId} {
-      allow get: if docId in ['catalog', 'siteContent'];
+      allow get: if isValidId(docId) && docId in ['catalog', 'siteContent'];
       allow list: if false;
       allow create, update: if isAdmin()
-        && docId in ['catalog', 'siteContent']
+        && isValidId(docId)
         && (
-          (docId == 'catalog' && incoming().keys().hasAll(['tari', 'digital', 'transkripsi'])) ||
-          (docId == 'siteContent' && incoming().keys().hasAll(['portfolio', 'testimonials', 'settings']))
+          (docId == 'catalog' && isValidCatalogDoc(incoming())) ||
+          (docId == 'siteContent' && isValidSiteContentDoc(incoming()))
         );
       allow delete: if false;
     }
 
-    // Admin registry (exclusively accessible by prangart.lab@gmail.com)
+    // Admin registry & Workspace integration config (exclusively accessible by prangart.lab@gmail.com)
     match /admins/{userId} {
-      allow get, list, create, update, delete: if isAdmin();
+      allow get: if isAdmin() && isValidId(userId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && (
+          (userId == 'workspace' && isValidWorkspaceConfig(incoming())) ||
+          (userId != 'workspace' && isValidAdminRole(incoming()))
+        );
+      allow delete: if isAdmin() && isValidId(userId) && userId != 'workspace';
     }
 
     // Client user profiles (strictly private: owner or admin, never public, no client listing)
     match /users/{userId} {
-      allow get: if isOwner(userId) || isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -201,22 +283,26 @@ service cloud.firestore {
         && incoming().role == 'client'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if (
-          isOwner(userId)
-          && isValidUserProfile(incoming())
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'wa', 'updatedAt'])
-          && incoming().uid == existing().uid
-          && incoming().email == existing().email
-          && incoming().role == existing().role
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-        ) || isAdmin();
-      allow delete: if isAdmin();
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && (
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'wa', 'updatedAt'])
+            && incoming().uid == existing().uid
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          ) || isAdmin()
+        );
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // Projects (music orders)
     match /projects/{projectId} {
-      allow get: if isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid);
+      allow get: if isValidId(projectId)
+        && (isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid));
       allow list: if isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid);
 
       allow create: if isValidId(projectId)
@@ -233,53 +319,58 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if (
-        isAuthenticated()
-        && existing().clientId == request.auth.uid
+      allow update: if isValidId(projectId)
         && isValidProjectShape(incoming())
-        && incoming().clientId == existing().clientId
-        && incoming().clientEmail == existing().clientEmail
-        && incoming().totalPrice == existing().totalPrice
-        && incoming().dpAmount == existing().dpAmount
-        && incoming().remainingAmount == existing().remainingAmount
-        && incoming().canDownloadReceipt == existing().canDownloadReceipt
-        && incoming().canDownloadMaster == existing().canDownloadMaster
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (
-          // Profile contact sync or note timestamp touch (cannot alter paymentStage)
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'clientWa', 'updatedAt'])
-            && incoming().paymentStage == existing().paymentStage
-          ) ||
-          // Client confirms DP 50%
-          (
-            existing().paymentStage == 'MENUNGGU_DP'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStage', 'dpStatus', 'updatedAt'])
-            && incoming().paymentStage == 'DP_KONFIRMASI_KLIEN'
-          ) ||
-          // Client confirms Pelunasan 50%
-          (
-            existing().paymentStage == 'DP_TERVERIFIKASI'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStage', 'finalPaymentStatus', 'updatedAt'])
-            && incoming().paymentStage == 'PELUNASAN_KONFIRMASI_KLIEN'
+            isAuthenticated()
+            && existing().clientId == request.auth.uid
+            && incoming().clientId == existing().clientId
+            && incoming().clientEmail == existing().clientEmail
+            && incoming().totalPrice == existing().totalPrice
+            && incoming().dpAmount == existing().dpAmount
+            && incoming().remainingAmount == existing().remainingAmount
+            && incoming().canDownloadReceipt == existing().canDownloadReceipt
+            && incoming().canDownloadMaster == existing().canDownloadMaster
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              // Profile contact sync or note timestamp touch (cannot alter paymentStage)
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'clientWa', 'updatedAt'])
+                && incoming().paymentStage == existing().paymentStage
+              ) ||
+              // Client confirms DP 50%
+              (
+                existing().paymentStage == 'MENUNGGU_DP'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStage', 'dpStatus', 'updatedAt'])
+                && incoming().paymentStage == 'DP_KONFIRMASI_KLIEN'
+              ) ||
+              // Client confirms Pelunasan 50%
+              (
+                existing().paymentStage == 'DP_TERVERIFIKASI'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStage', 'finalPaymentStatus', 'updatedAt'])
+                && incoming().paymentStage == 'PELUNASAN_KONFIRMASI_KLIEN'
+              )
+            )
+          ) || (
+            isAdmin()
+            && incoming().clientId == existing().clientId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
           )
-        )
-      ) || (
-        isAdmin()
-        && isValidProjectShape(incoming())
-        && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-      );
+        );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && isValidId(projectId);
 
       // Payment confirmations subcollection
       match /confirmations/{confId} {
-        allow get: if isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid);
+        allow get: if isValidId(projectId)
+          && isValidId(confId)
+          && (isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid));
         allow list: if isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid);
-        allow create: if isValidId(confId)
+        allow create: if isValidId(projectId)
+          && isValidId(confId)
           && isAuthenticated()
           && isValidConfirmation(incoming())
           && incoming().submittedAt == request.time
@@ -289,14 +380,21 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/projects/$(projectId)).data.clientId == request.auth.uid
             ) || isAdmin()
           );
-        allow update, delete: if isAdmin();
+        allow update: if isAdmin()
+          && isValidId(projectId)
+          && isValidId(confId)
+          && isValidConfirmation(incoming());
+        allow delete: if isAdmin() && isValidId(projectId) && isValidId(confId);
       }
 
       // Discussion & revision notes subcollection
       match /notes/{noteId} {
-        allow get: if isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid);
+        allow get: if isValidId(projectId)
+          && isValidId(noteId)
+          && (isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid));
         allow list: if isAdmin() || (isAuthenticated() && existing().clientId == request.auth.uid);
-        allow create: if isValidId(noteId)
+        allow create: if isValidId(projectId)
+          && isValidId(noteId)
           && isAuthenticated()
           && isValidNote(incoming())
           && incoming().authorUid == request.auth.uid
@@ -312,16 +410,22 @@ service cloud.firestore {
               && incoming().clientId == get(/databases/$(database)/documents/projects/$(projectId)).data.clientId
             )
           );
-        allow update, delete: if isAdmin();
+        allow update: if isAdmin()
+          && isValidId(projectId)
+          && isValidId(noteId)
+          && isValidNote(incoming());
+        allow delete: if isAdmin() && isValidId(projectId) && isValidId(noteId);
       }
     }
 
     // Notifications (admin & client activity stream)
     match /notifications/{notifId} {
-      allow get: if isAdmin() || (
-        isAuthenticated()
-        && existing().recipientRole == 'client'
-        && existing().recipientUid == request.auth.uid
+      allow get: if isValidId(notifId) && (
+        isAdmin() || (
+          isAuthenticated()
+          && existing().recipientRole == 'client'
+          && existing().recipientUid == request.auth.uid
+        )
       );
       allow list: if isAdmin() || (
         isAuthenticated()
@@ -344,14 +448,16 @@ service cloud.firestore {
             ]
           )
         );
-      allow update: if isAuthenticated()
+      allow update: if isValidId(notifId)
+        && isAuthenticated()
+        && isValidNotification(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
         && incoming().read == true
         && (
           (isAdmin() && existing().recipientRole == 'admin') ||
           (existing().recipientRole == 'client' && existing().recipientUid == request.auth.uid)
         );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && isValidId(notifId);
     }
 
     // Default deny any unconfigured paths

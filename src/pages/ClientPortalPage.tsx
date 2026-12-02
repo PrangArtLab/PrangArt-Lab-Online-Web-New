@@ -11,6 +11,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MessageCircle,
   MessageSquare,
   PlusCircle,
   RefreshCw,
@@ -567,7 +568,7 @@ export function ClientPortalPage() {
                             </p>
                           </div>
 
-                          <div className="text-xs font-mono font-semibold shrink-0 md:text-right">
+                          <div className="flex flex-col items-start md:items-end gap-1.5 text-xs font-mono font-semibold shrink-0">
                             {access.isFullyPaid ? (
                               <span className="text-emerald-700 dark:text-emerald-400">Lunas 100%</span>
                             ) : access.isDpVerified ? (
@@ -576,6 +577,19 @@ export function ClientPortalPage() {
                               <span className="text-indigo-700 dark:text-indigo-400">Menunggu Verifikasi Admin</span>
                             ) : (
                               <span className="text-amber-700 dark:text-amber-400">Menunggu DP 50%</span>
+                            )}
+                            {studioWa && (
+                              <a
+                                href={`https://wa.me/${studioWa}?text=${encodeURIComponent(
+                                  `Halo PrangArt Lab Studio, saya ingin berkonsultasi mengenai proyek "${project.judul}" (${project.id}).`
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-sans text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>Konsultasi WA</span>
+                              </a>
                             )}
                           </div>
                         </div>
@@ -652,7 +666,7 @@ export function ClientPortalPage() {
                           )}
 
                           {access.isDpSubmittedByClient && (
-                            <div className="space-y-1.5">
+                            <div className="space-y-2.5">
                               <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 dark:text-indigo-400">
                                 <Clock className="w-4 h-4 shrink-0" />
                                 <span>Konfirmasi DP 50% Telah Dikirim — Menunggu Verifikasi Admin</span>
@@ -660,6 +674,21 @@ export function ClientPortalPage() {
                               <p className="text-xs text-slate-600 dark:text-slate-400">
                                 Admin PrangArt Lab telah menerima notifikasi konfirmasi transfer Anda dan sedang melakukan pengecekan.
                               </p>
+                              {studioWa && (
+                                <a
+                                  href={`https://wa.me/${studioWa}?text=${encodeURIComponent(
+                                    `Halo Admin PrangArt Lab, saya sudah mengirim konfirmasi transfer DP 50% (${formatRupiah(
+                                      project.dpAmount
+                                    )}) untuk proyek "${project.judul}" (${project.id}) di Ruang Klien. Mohon bantu verifikasi, terima kasih.`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:border-emerald-500 whitespace-nowrap"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Kirim Bukti / Ingatkan Verifikasi via WA</span>
+                                </a>
+                              )}
                             </div>
                           )}
 
@@ -676,16 +705,41 @@ export function ClientPortalPage() {
                               <p className="text-xs text-slate-600 dark:text-slate-400">
                                 Proyek sedang diproduksi sesuai milestone. Setelah karya selesai, konfirmasikan pelunasan sisa 50% untuk membuka Kuitansi Lunas &amp; Master File.
                               </p>
-                              {!access.isFinalSubmittedByClient && (
-                                <button
-                                  type="button"
-                                  onClick={() => openPayConfirm(project, 'PELUNASAN_50')}
-                                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                                >
-                                  <CreditCard className="w-3.5 h-3.5" />
-                                  <span>Konfirmasi Pelunasan 50% ({formatRupiah(project.remainingAmount)})</span>
-                                </button>
-                              )}
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                {!access.isFinalSubmittedByClient && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openPayConfirm(project, 'PELUNASAN_50')}
+                                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <CreditCard className="w-3.5 h-3.5" />
+                                    <span>Konfirmasi Pelunasan 50% ({formatRupiah(project.remainingAmount)})</span>
+                                  </button>
+                                )}
+                                {studioWa && (
+                                  <a
+                                    href={`https://wa.me/${studioWa}?text=${encodeURIComponent(
+                                      access.isFinalSubmittedByClient
+                                        ? `Halo Admin PrangArt Lab, saya sudah mengirim konfirmasi pelunasan 50% (${formatRupiah(
+                                            project.remainingAmount
+                                          )}) untuk proyek "${project.judul}" (${project.id}). Mohon bantu verifikasi agar Master File terbuka.`
+                                        : `Halo PrangArt Lab, saya ingin konfirmasi pelunasan 50% sebesar ${formatRupiah(
+                                            project.remainingAmount
+                                          )} untuk karya "${project.judul}" (${project.id}).`
+                                    )}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:border-emerald-500 inline-flex items-center gap-1.5 whitespace-nowrap"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {access.isFinalSubmittedByClient
+                                        ? 'Ingatkan Verifikasi Pelunasan via WA'
+                                        : 'Konfirmasi Pelunasan via WA'}
+                                    </span>
+                                  </a>
+                                )}
+                              </div>
                             </div>
                           )}
 
@@ -840,7 +894,7 @@ export function ClientPortalPage() {
                             </div>
                           )}
 
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             <input
                               value={noteInputs[project.id] || ''}
                               onChange={(e) =>
@@ -853,17 +907,39 @@ export function ClientPortalPage() {
                                 }
                               }}
                               placeholder="Tulis catatan revisi, penanda menit, atau pertanyaan untuk Admin..."
-                              className="flex-1 rounded-xl border border-slate-300/90 dark:border-slate-800 bg-white dark:bg-slate-950 px-4 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 focus:outline-none dark:focus:border-indigo-500"
+                              className="flex-1 min-w-[200px] rounded-xl border border-slate-300/90 dark:border-slate-800 bg-white dark:bg-slate-950 px-4 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 focus:outline-none dark:focus:border-indigo-500"
                             />
                             <button
                               type="button"
                               disabled={noteLoadingId === project.id}
                               onClick={() => void handleSendNote(project.id)}
-                              className="px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                              className="px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
                             >
                               <Send className="w-3.5 h-3.5" />
                               <span>Kirim</span>
                             </button>
+                            {studioWa && (
+                              <a
+                                href={`https://wa.me/${studioWa}?text=${encodeURIComponent(
+                                  (() => {
+                                    const draftNote = (noteInputs[project.id] || '').trim();
+                                    const latestClientNote = [...project.notes]
+                                      .reverse()
+                                      .find((n) => n.authorRole === 'client')?.message;
+                                    const summary = draftNote || latestClientNote;
+                                    return summary
+                                      ? `Halo Admin PrangArt Lab, saya ingin menyampaikan catatan revisi untuk karya "${project.judul}" (${project.id}):\n"${summary}"`
+                                      : `Halo Admin PrangArt Lab, saya baru saja menulis catatan revisi untuk karya "${project.judul}" (${project.id}) di Ruang Klien.`;
+                                  })()
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3.5 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 hover:border-emerald-500 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>Kirim Info Revisi via WA</span>
+                              </a>
+                            )}
                           </div>
                         </div>
 

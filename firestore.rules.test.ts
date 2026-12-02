@@ -111,6 +111,14 @@ export const SECURITY_EXPECTATIONS: SecurityExpectation[] = [
     rationale: 'Catalog and public site content are admin-only writable.',
   },
   {
+    id: 'DD-13',
+    actor: 'clientA',
+    operation: 'get',
+    path: '/admins/workspace',
+    expected: 'DENY',
+    rationale: 'Workspace sync metadata, client emails/logs, and Docs/Slides URLs are exclusively readable and writable by verified Admin.',
+  },
+  {
     id: 'OK-01',
     actor: 'anon',
     operation: 'get',
@@ -125,5 +133,13 @@ export const SECURITY_EXPECTATIONS: SecurityExpectation[] = [
     path: '/projects/proj-clientA',
     expected: 'ALLOW',
     rationale: 'Verified admin can approve DP/Pelunasan, update milestone, and set masterFileUrl.',
+  },
+  {
+    id: 'OK-03',
+    actor: 'admin',
+    operation: 'update',
+    path: '/admins/workspace',
+    expected: 'ALLOW',
+    rationale: 'Verified admin can persist bounded Google Drive/Sheets/Docs/Slides/Calendar/Gmail/WhatsApp sync state.',
   },
 ];

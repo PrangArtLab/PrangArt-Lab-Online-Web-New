@@ -1,8 +1,11 @@
 import { formatDateShortID, formatRupiah, getProjectFinanceSummary } from './format';
+import { buildMasterRecapPdfBlob } from './pdfExport';
 import type {
+  BatchSyncResult,
   CalendarEventItem,
   ClientUser,
   DriveFileItem,
+  GmailDispatchLog,
   GmailMessageDetail,
   GmailMessageSummary,
   GoogleDocPreview,
@@ -15,6 +18,18 @@ import type {
   WorkspaceSlideRef,
   WorkspaceSyncConfig,
 } from '../types';
+
+export function resolveProjectDocs(
+  config: WorkspaceSyncConfig | null | undefined,
+  projectId: string
+): { briefDoc: WorkspaceDocRef | null; contractDoc: WorkspaceDocRef | null } {
+  const legacyDoc = config?.projectDocIds?.[projectId] || null;
+  const briefDoc =
+    config?.projectBriefDocs?.[projectId] || (legacyDoc?.kind === 'brief' ? legacyDoc : null);
+  const contractDoc =
+    config?.projectContractDocs?.[projectId] || (legacyDoc?.kind === 'contract' ? legacyDoc : null);
+  return { briefDoc, contractDoc };
+}
 
 export class WorkspaceUnauthorizedError extends Error {
   constructor(message = 'Sesi izin Google Workspace berakhir. Silakan hubungkan kembali akun Google Anda.') {
@@ -175,21 +190,27 @@ export async function ensureStudioDriveAndSheet(
   };
 }
 
-async function ensureSheetTabsExist(accessToken: string, spreadsheetId: string): Promise<void> {
+async function ensureSheetTabsExist(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<Record<string, number>> {
   const meta = await workspaceFetch<{
-    sheets?: { properties?: { title?: string } }[];
+    sheets?: { properties?: { sheetId?: number; title?: string } }[];
   }>(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties.title`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
     accessToken
   );
 
-  const existingTitles = new Set(
-    (meta.sheets || []).map((s) => s.properties?.title || '').filter(Boolean)
-  );
-  const requests: { addSheet: { properties: { title: string; gridProperties: { frozenRowCount: number } } } }[] = [];
+  const sheetMap: Record<string, number> = {};
+  for (const s of meta.sheets || []) {
+    if (s.properties?.title && typeof s.properties.sheetId === 'number') {
+      sheetMap[s.properties.title] = s.properties.sheetId;
+    }
+  }
 
+  const requests: { addSheet: { properties: { title: string; gridProperties: { frozenRowCount: number } } } }[] = [];
   for (const title of Object.values(SHEET_TABS)) {
-    if (!existingTitles.has(title)) {
+    if (typeof sheetMap[title] !== 'number') {
       requests.push({
         addSheet: {
           properties: {
@@ -202,7 +223,9 @@ async function ensureSheetTabsExist(accessToken: string, spreadsheetId: string):
   }
 
   if (requests.length > 0) {
-    await workspaceFetch(
+    const res = await workspaceFetch<{
+      replies?: { addSheet?: { properties?: { sheetId?: number; title?: string } } }[];
+    }>(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
       accessToken,
       {
@@ -210,6 +233,230 @@ async function ensureSheetTabsExist(accessToken: string, spreadsheetId: string):
         body: JSON.stringify({ requests }),
       }
     );
+    for (const r of res.replies || []) {
+      const props = r.addSheet?.properties;
+      if (props?.title && typeof props.sheetId === 'number') {
+        sheetMap[props.title] = props.sheetId;
+      }
+    }
+  }
+
+  return sheetMap;
+}
+
+async function applyStudioSheetFormatting(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetMap: Record<string, number>,
+  counts: { projectRows: number; clientRows: number; financeRows: number }
+): Promise<void> {
+  const requests: Record<string, unknown>[] = [];
+  const headerBg = { red: 0.06, green: 0.09, blue: 0.16 };
+  const subHeaderBg = { red: 0.2, green: 0.25, blue: 0.35 };
+  const whiteText = { red: 1, green: 1, blue: 1 };
+  const subtleStripe = { red: 0.97, green: 0.98, blue: 0.99 };
+
+  const pushHeaderStyle = (sheetId: number, rowIndex: number, colCount: number, bg = headerBg) => {
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId,
+          startRowIndex: rowIndex,
+          endRowIndex: rowIndex + 1,
+          startColumnIndex: 0,
+          endColumnIndex: colCount,
+        },
+        cell: {
+          userEnteredFormat: {
+            backgroundColor: bg,
+            textFormat: { foregroundColor: whiteText, bold: true, fontSize: 10 },
+            verticalAlignment: 'MIDDLE',
+            wrapStrategy: 'WRAP',
+          },
+        },
+        fields: 'userEnteredFormat(backgroundColor,textFormat,verticalAlignment,wrapStrategy)',
+      },
+    });
+  };
+
+  const pushAutoResize = (sheetId: number, colCount: number) => {
+    requests.push({
+      autoResizeDimensions: {
+        dimensions: {
+          sheetId,
+          dimension: 'COLUMNS',
+          startIndex: 0,
+          endIndex: colCount,
+        },
+      },
+    });
+  };
+
+  const projectsId = sheetMap[SHEET_TABS.projects];
+  if (typeof projectsId === 'number') {
+    const colCount = 23;
+    requests.push({
+      updateSheetProperties: {
+        properties: { sheetId: projectsId, gridProperties: { frozenRowCount: 1 } },
+        fields: 'gridProperties.frozenRowCount',
+      },
+    });
+    pushHeaderStyle(projectsId, 0, colCount);
+    if (counts.projectRows > 1) {
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId: projectsId,
+            startRowIndex: 1,
+            endRowIndex: counts.projectRows,
+            startColumnIndex: 0,
+            endColumnIndex: colCount,
+          },
+          cell: {
+            userEnteredFormat: {
+              verticalAlignment: 'TOP',
+              wrapStrategy: 'WRAP',
+            },
+          },
+          fields: 'userEnteredFormat(verticalAlignment,wrapStrategy)',
+        },
+      });
+      // Currency formatting on cols L..O (11..14)
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId: projectsId,
+            startRowIndex: 1,
+            endRowIndex: counts.projectRows,
+            startColumnIndex: 11,
+            endColumnIndex: 15,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: 'CURRENCY', pattern: '"Rp "#,##0' },
+              horizontalAlignment: 'RIGHT',
+            },
+          },
+          fields: 'userEnteredFormat(numberFormat,horizontalAlignment)',
+        },
+      });
+    }
+    pushAutoResize(projectsId, colCount);
+  }
+
+  const clientsId = sheetMap[SHEET_TABS.clients];
+  if (typeof clientsId === 'number') {
+    const colCount = 6;
+    requests.push({
+      updateSheetProperties: {
+        properties: { sheetId: clientsId, gridProperties: { frozenRowCount: 1 } },
+        fields: 'gridProperties.frozenRowCount',
+      },
+    });
+    pushHeaderStyle(clientsId, 0, colCount);
+    if (counts.clientRows > 1) {
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId: clientsId,
+            startRowIndex: 1,
+            endRowIndex: counts.clientRows,
+            startColumnIndex: 0,
+            endColumnIndex: colCount,
+          },
+          cell: {
+            userEnteredFormat: {
+              verticalAlignment: 'TOP',
+              wrapStrategy: 'WRAP',
+            },
+          },
+          fields: 'userEnteredFormat(verticalAlignment,wrapStrategy)',
+        },
+      });
+    }
+    pushAutoResize(clientsId, colCount);
+  }
+
+  const financeId = sheetMap[SHEET_TABS.finance];
+  if (typeof financeId === 'number') {
+    const colCount = 7;
+    pushHeaderStyle(financeId, 0, colCount, headerBg);
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId: financeId,
+          startRowIndex: 1,
+          endRowIndex: 6,
+          startColumnIndex: 0,
+          endColumnIndex: colCount,
+        },
+        cell: {
+          userEnteredFormat: {
+            backgroundColor: subtleStripe,
+            wrapStrategy: 'WRAP',
+          },
+        },
+        fields: 'userEnteredFormat(backgroundColor,wrapStrategy)',
+      },
+    });
+    // Currency format on summary rows 2..4 (Total Kontrak, Dana Masuk, Piutang)
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId: financeId,
+          startRowIndex: 2,
+          endRowIndex: 5,
+          startColumnIndex: 1,
+          endColumnIndex: 2,
+        },
+        cell: {
+          userEnteredFormat: {
+            numberFormat: { type: 'CURRENCY', pattern: '"Rp "#,##0' },
+            textFormat: { bold: true },
+          },
+        },
+        fields: 'userEnteredFormat(numberFormat,textFormat)',
+      },
+    });
+    // Detail ledger header row at index 7
+    pushHeaderStyle(financeId, 7, colCount, subHeaderBg);
+    if (counts.financeRows > 8) {
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId: financeId,
+            startRowIndex: 8,
+            endRowIndex: counts.financeRows,
+            startColumnIndex: 4,
+            endColumnIndex: 5,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: 'CURRENCY', pattern: '"Rp "#,##0' },
+              horizontalAlignment: 'RIGHT',
+            },
+          },
+          fields: 'userEnteredFormat(numberFormat,horizontalAlignment)',
+        },
+      });
+    }
+    pushAutoResize(financeId, colCount);
+  }
+
+  if (requests.length > 0) {
+    try {
+      await workspaceFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({ requests }),
+        }
+      );
+    } catch (formatErr) {
+      if (formatErr instanceof WorkspaceUnauthorizedError) throw formatErr;
+      console.warn('Warning applying sheet auto-formatting:', formatErr);
+    }
   }
 }
 
@@ -217,9 +464,10 @@ export async function syncStudioDataToSheets(
   accessToken: string,
   spreadsheetId: string,
   projects: Project[],
-  clients: ClientUser[]
+  clients: ClientUser[],
+  workspaceConfig?: WorkspaceSyncConfig | null
 ): Promise<{ syncedProjects: number; syncedClients: number; syncedAt: string }> {
-  await ensureSheetTabsExist(accessToken, spreadsheetId);
+  const sheetMap = await ensureSheetTabsExist(accessToken, spreadsheetId);
 
   const projectRows: (string | number)[][] = [
     [
@@ -241,6 +489,9 @@ export async function syncStudioDataToSheets(
       'Tahap Pembayaran',
       'Status DP',
       'Status Pelunasan',
+      'Link Docs Brief',
+      'Link Docs SPK',
+      'Link Google Slides',
       'Tautan Master File',
       'Catatan Finishing',
     ],
@@ -248,6 +499,8 @@ export async function syncStudioDataToSheets(
 
   for (const p of projects) {
     const fin = getProjectFinanceSummary(p);
+    const { briefDoc, contractDoc } = resolveProjectDocs(workspaceConfig, p.id);
+    const slideDoc = workspaceConfig?.projectSlideIds?.[p.id];
     projectRows.push([
       p.id,
       p.createdAt.slice(0, 10),
@@ -267,6 +520,9 @@ export async function syncStudioDataToSheets(
       p.paymentStage,
       p.dpStatus,
       p.finalPaymentStatus,
+      briefDoc?.url || '-',
+      contractDoc?.url || '-',
+      slideDoc?.url || '-',
       p.masterFileUrl || '-',
       p.finishingNotes || '-',
     ]);
@@ -369,6 +625,12 @@ export async function syncStudioDataToSheets(
       }),
     }
   );
+
+  await applyStudioSheetFormatting(accessToken, spreadsheetId, sheetMap, {
+    projectRows: projectRows.length,
+    clientRows: clientRows.length,
+    financeRows: financeRows.length,
+  });
 
   return {
     syncedProjects: projects.length,
@@ -544,6 +806,7 @@ export async function createConsultationCalendarEvent(
     clientWa?: string;
     notes?: string;
     inviteClient?: boolean;
+    includeGoogleMeet?: boolean;
   },
   calendarId = 'primary'
 ): Promise<CalendarEventItem> {
@@ -561,8 +824,18 @@ export async function createConsultationCalendarEvent(
       ? [{ email: payload.clientEmail.trim(), displayName: payload.clientName }]
       : undefined;
 
+  const query = payload.includeGoogleMeet ? '?conferenceDataVersion=1' : '';
+  const conferenceData = payload.includeGoogleMeet
+    ? {
+        createRequest: {
+          requestId: `pal-meet-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          conferenceSolutionKey: { type: 'hangoutsMeet' },
+        },
+      }
+    : undefined;
+
   return workspaceFetch<CalendarEventItem>(
-    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events${query}`,
     accessToken,
     {
       method: 'POST',
@@ -579,9 +852,27 @@ export async function createConsultationCalendarEvent(
         start: { dateTime: startLocal, timeZone: 'Asia/Makassar' },
         end: { dateTime: endWita, timeZone: 'Asia/Makassar' },
         ...(attendees ? { attendees } : {}),
+        ...(conferenceData ? { conferenceData } : {}),
       }),
     }
   );
+}
+
+export async function batchSyncAllDeadlinesToCalendar(
+  accessToken: string,
+  projects: Project[],
+  existingEventIds: Record<string, string> = {},
+  calendarId = 'primary'
+): Promise<{ syncedEventIds: Record<string, string>; syncedCount: number }> {
+  const nextIds: Record<string, string> = { ...existingEventIds };
+  let syncedCount = 0;
+  for (const p of projects) {
+    if (!p.finishingDate?.trim()) continue;
+    const ev = await upsertProjectDeadlineEvent(accessToken, p, nextIds[p.id], calendarId);
+    nextIds[p.id] = ev.id;
+    syncedCount += 1;
+  }
+  return { syncedEventIds: nextIds, syncedCount };
 }
 
 export async function deleteCalendarEvent(
@@ -789,6 +1080,94 @@ export async function sendGmailMessage(
   );
 }
 
+export function buildConsumerOrderReportEmail(
+  project: Project,
+  settings?: StudioSettings | null,
+  config?: WorkspaceSyncConfig | null
+): { to: string; subject: string; bodyText: string } {
+  const fin = getProjectFinanceSummary(project);
+  const { briefDoc, contractDoc } = resolveProjectDocs(config, project.id);
+  const slideDoc = config?.projectSlideIds?.[project.id];
+  const to = (project.contactEmail || project.clientEmail || '').trim();
+  const studioBank = settings?.studioBankAccount
+    ? `${settings.studioBankName} ${settings.studioBankAccount} a.n. ${settings.studioBankHolder || 'PrangArt Lab Studio'}`
+    : 'Silakan hubungi Admin Studio untuk detail rekening tujuan';
+
+  const specsSummary = project.specs
+    .slice(0, 8)
+    .map((s) => `  • ${s.key}: ${s.val}`)
+    .join('\n');
+
+  const docLinks = [
+    briefDoc ? `  • Naskah Brief Produksi (Google Docs): ${briefDoc.url}` : '',
+    contractDoc ? `  • Dokumen SPK Kontrak (Google Docs): ${contractDoc.url}` : '',
+    slideDoc ? `  • Deck Konsep Karya (Google Slides): ${slideDoc.url}` : '',
+    project.masterFileUrl ? `  • Tautan Master File: ${project.masterFileUrl}` : '',
+  ].filter(Boolean);
+
+  const subject = `[PrangArt Lab] Laporan Ringkas Pesanan & Data Karya — ${project.judul} (${project.id})`;
+  const bodyText = [
+    `Halo ${project.clientName},`,
+    '',
+    `Terima kasih telah mengajukan pesanan produksi musik di PrangArt Lab Studio. Berikut laporan lengkap data pesanan Anda:`,
+    '',
+    '1. RINCIAN KARYA',
+    `  • ID Pesanan: ${project.id}`,
+    `  • Judul Karya: ${project.judul}`,
+    `  • Lini Layanan & Paket: ${project.serviceLineLabel} — ${project.packageName}`,
+    `  • Durasi: ${project.durasi}`,
+    `  • Status Produksi: ${project.productionStatus}`,
+    `  • Target Finishing: ${project.finishingDate ? formatDateShortID(project.finishingDate) : 'Menyesuaikan jadwal studio'}`,
+    '',
+    '2. RINCIAN BIAYA & PEMBAYARAN',
+    `  • Total Nilai Produksi: ${formatRupiah(fin.totalPrice)}`,
+    `  • DP 50% (Tahap I): ${formatRupiah(fin.dpAmount)} (${project.dpStatus})`,
+    `  • Sisa Pelunasan: ${formatRupiah(fin.outstandingAmount)} (${project.finalPaymentStatus})`,
+    `  • Rekening Resmi Studio: ${studioBank}`,
+    '',
+    '3. PARAMETER & SPESIFIKASI TERCATAT',
+    specsSummary || '  • Spesifikasi dasar tersimpan di sistem PrangArt Lab.',
+    project.sinopsis ? `\nSinopsis / Konsep:\n${project.sinopsis.trim().slice(0, 450)}` : '',
+    ...(docLinks.length > 0 ? ['', '4. TAUTAN DOKUMEN WORKSPACE', ...docLinks] : []),
+    '',
+    'Anda dapat memantau progres produksi, mengirim konfirmasi transfer DP/Pelunasan, serta mengunduh PDF rincian kapan saja melalui Ruang Klien PrangArt Lab.',
+    settings?.studioWhatsApp
+      ? `Butuh respon cepat? Hubungi WhatsApp resmi studio: https://wa.me/${settings.studioWhatsApp.replace(/[^0-9]/g, '')}`
+      : '',
+    '',
+    'Salam kreatif,',
+    'Fikri Yassaar Arrazaq — PrangArt Lab Studio',
+    settings?.studioEmail || 'prangart.lab@gmail.com',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return { to, subject, bodyText };
+}
+
+export async function sendConsumerOrderReportGmail(
+  accessToken: string,
+  project: Project,
+  settings?: StudioSettings | null,
+  config?: WorkspaceSyncConfig | null
+): Promise<{ messageId: string; logEntry: GmailDispatchLog }> {
+  const email = buildConsumerOrderReportEmail(project, settings, config);
+  const res = await sendGmailMessage(accessToken, email);
+  const sentAt = new Date().toISOString();
+  return {
+    messageId: res.id,
+    logEntry: {
+      id: `gmail-${Date.now()}-${project.id.slice(-4)}`,
+      projectId: project.id,
+      recipientEmail: email.to,
+      recipientName: project.clientName,
+      kind: 'order_report',
+      subject: email.subject,
+      sentAt,
+    },
+  };
+}
+
 // ================= DRIVE FOLDER ORGANIZER =================
 
 export async function moveDriveFileToFolder(
@@ -818,6 +1197,42 @@ export async function moveDriveFileToFolder(
   } catch (moveErr) {
     console.warn('Warning moving file into studio Drive folder:', moveErr);
   }
+}
+
+export async function ensureProjectDriveSubfolder(
+  accessToken: string,
+  parentFolderId: string,
+  project: Project,
+  existing?: { id: string; url: string } | null
+): Promise<{ id: string; url: string }> {
+  if (existing?.id) {
+    const check = await checkDriveItemExists(accessToken, existing.id);
+    if (check) {
+      return {
+        id: check.id,
+        url: check.webViewLink || existing.url || `https://drive.google.com/drive/folders/${check.id}`,
+      };
+    }
+  }
+
+  const safeTitle = project.judul.replace(/[^a-zA-Z0-9 -]/g, '').trim().slice(0, 38) || 'Karya';
+  const folderName = `${project.id} — ${safeTitle}`;
+  const created = await workspaceFetch<{ id: string; webViewLink?: string }>(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [parentFolderId],
+      }),
+    }
+  );
+  return {
+    id: created.id,
+    url: created.webViewLink || `https://drive.google.com/drive/folders/${created.id}`,
+  };
 }
 
 // ================= GOOGLE DOCS =================
@@ -1525,6 +1940,157 @@ export async function getGoogleSlidesPreview(
     title: pres.title || 'Google Slides PrangArt Lab',
     url: `https://docs.google.com/presentation/d/${encodeURIComponent(presentationId)}/edit`,
     slides,
+  };
+}
+
+// ================= FULL BATCH WORKSPACE SYNC =================
+
+export async function runFullWorkspaceBatchSync(
+  accessToken: string,
+  options: {
+    projects: Project[];
+    clients: ClientUser[];
+    settings?: StudioSettings | null;
+    existingConfig?: WorkspaceSyncConfig | null;
+    createMissingDocs?: boolean;
+    createMissingSlides?: boolean;
+    archiveMasterRecapPdf?: boolean;
+  }
+): Promise<BatchSyncResult> {
+  const {
+    projects,
+    clients,
+    settings,
+    existingConfig,
+    createMissingDocs = true,
+    createMissingSlides = false,
+    archiveMasterRecapPdf = true,
+  } = options;
+
+  const baseCfg = await ensureStudioDriveAndSheet(accessToken, existingConfig);
+  const nextBriefDocs: Record<string, WorkspaceDocRef> = { ...(baseCfg.projectBriefDocs || {}) };
+  const nextContractDocs: Record<string, WorkspaceDocRef> = { ...(baseCfg.projectContractDocs || {}) };
+  const nextLegacyDocs: Record<string, WorkspaceDocRef> = { ...(baseCfg.projectDocIds || {}) };
+  const nextSlides: Record<string, WorkspaceSlideRef> = { ...(baseCfg.projectSlideIds || {}) };
+  const nextFolders: Record<string, { id: string; url: string }> = { ...(baseCfg.projectDriveFolderIds || {}) };
+
+  let createdDocs = 0;
+  let createdSlides = 0;
+
+  if (createMissingDocs || createMissingSlides) {
+    // Limit automatic new Doc/Slide generation per batch to newest 12 projects so API stays responsive
+    for (const p of projects.slice(0, 12)) {
+      const { briefDoc, contractDoc } = resolveProjectDocs(
+        {
+          ...baseCfg,
+          projectBriefDocs: nextBriefDocs,
+          projectContractDocs: nextContractDocs,
+          projectDocIds: nextLegacyDocs,
+        },
+        p.id
+      );
+
+      let targetFolderId = baseCfg.driveFolderId;
+      if (baseCfg.driveFolderId && (!briefDoc || !contractDoc || (createMissingSlides && !nextSlides[p.id]))) {
+        const sub = await ensureProjectDriveSubfolder(
+          accessToken,
+          baseCfg.driveFolderId,
+          p,
+          nextFolders[p.id]
+        );
+        nextFolders[p.id] = sub;
+        targetFolderId = sub.id;
+      }
+
+      if (createMissingDocs && !briefDoc) {
+        const docRef = await createProjectGoogleDoc(accessToken, {
+          project: p,
+          docKind: 'brief',
+          settings,
+          folderId: targetFolderId,
+        });
+        nextBriefDocs[p.id] = docRef;
+        nextLegacyDocs[p.id] = docRef;
+        createdDocs += 1;
+      }
+
+      if (createMissingDocs && !contractDoc) {
+        const docRef = await createProjectGoogleDoc(accessToken, {
+          project: p,
+          docKind: 'contract',
+          settings,
+          folderId: targetFolderId,
+        });
+        nextContractDocs[p.id] = docRef;
+        createdDocs += 1;
+      }
+
+      if (createMissingSlides && !nextSlides[p.id]) {
+        const slideRef = await createProjectConceptSlides(accessToken, {
+          project: p,
+          settings,
+          folderId: targetFolderId,
+        });
+        nextSlides[p.id] = slideRef;
+        createdSlides += 1;
+      }
+    }
+  }
+
+  const intermediateConfig: WorkspaceSyncConfig = {
+    ...baseCfg,
+    projectBriefDocs: nextBriefDocs,
+    projectContractDocs: nextContractDocs,
+    projectDocIds: nextLegacyDocs,
+    projectSlideIds: nextSlides,
+    projectDriveFolderIds: nextFolders,
+  };
+
+  const sheetResult = await syncStudioDataToSheets(
+    accessToken,
+    baseCfg.spreadsheetId!,
+    projects,
+    clients,
+    intermediateConfig
+  );
+
+  const calResult = await batchSyncAllDeadlinesToCalendar(
+    accessToken,
+    projects,
+    baseCfg.syncedEventIds || {},
+    baseCfg.calendarId || 'primary'
+  );
+
+  let archivedRecapName: string | undefined;
+  let lastDriveArchiveAt = baseCfg.lastDriveArchiveAt;
+  if (archiveMasterRecapPdf && baseCfg.driveFolderId) {
+    const { blob, filename } = await buildMasterRecapPdfBlob(
+      projects,
+      clients,
+      settings || undefined,
+      'Sinkronisasi Massal Workspace'
+    );
+    await uploadPdfToDrive(accessToken, baseCfg.driveFolderId, filename, blob);
+    archivedRecapName = filename;
+    lastDriveArchiveAt = new Date().toISOString();
+  }
+
+  const finalConfig: WorkspaceSyncConfig = {
+    ...intermediateConfig,
+    syncedEventIds: calResult.syncedEventIds,
+    lastSheetsSyncAt: sheetResult.syncedAt,
+    ...(lastDriveArchiveAt ? { lastDriveArchiveAt } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+
+  return {
+    config: finalConfig,
+    syncedProjects: sheetResult.syncedProjects,
+    syncedClients: sheetResult.syncedClients,
+    syncedDeadlines: calResult.syncedCount,
+    createdDocs,
+    createdSlides,
+    archivedRecapName,
   };
 }
 

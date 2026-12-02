@@ -8,16 +8,17 @@
   - Can update ONLY payment-confirmation-in-progress fields (`paymentStage`, `dpStatus`, `finalPaymentStatus`, `clientWa`, `clientName`, `updatedAt`) when transitioning from `MENUNGGU_DP` -> `DP_KONFIRMASI_KLIEN` or `DP_TERVERIFIKASI` -> `PELUNASAN_KONFIRMASI_KLIEN`, or refreshing `updatedAt` on notes/profile sync. Cannot set `DP_TERVERIFIKASI`, `LUNAS`, `canDownloadMaster: true`, `canDownloadReceipt: true`, or modify `totalPrice`/`dpAmount`/`remainingAmount`/`clientId`.
   - Can add confirmations (`/projects/{projectId}/confirmations/{confId}`) and client notes (`/projects/{projectId}/notes/{noteId}`) only when owning the parent project and matching `clientId == request.auth.uid`.
   - Can create `admin`-targeted notifications (`recipientRole == 'admin'`) with `actorUid == request.auth.uid` and `read == false`, and can mark their own `client` notifications as `read: true`.
-- **Admin (`request.auth.token.email == 'prangart.lab@gmail.com' && request.auth.token.email_verified == true` OR `/admins/{uid}` exists)**:
-  - Full operational control over verification (`DP_TERVERIFIKASI`, `LUNAS`, `canDownloadReceipt`, `canDownloadMaster`, `productionStatus`, `masterFileUrl`), replies (`/notes`), deleting projects, updating `/config/catalog` and `/config/siteContent`, reading client list `/users`, and managing notifications.
+- **Admin (`request.auth.token.email == 'prangart.lab@gmail.com' && request.auth.token.email_verified == true`)**:
+  - Full operational control over verification (`DP_TERVERIFIKASI`, `LUNAS`, `canDownloadReceipt`, `canDownloadMaster`, `productionStatus`, `masterFileUrl`), replies (`/notes`), deleting projects, updating `/config/catalog` and `/config/siteContent`, reading client list `/users`, managing `/admins/workspace` (Google Drive/Sheets/Docs/Slides/Calendar/Gmail/WhatsApp metadata), and managing notifications.
 
 ## 2. Data Invariants & Field Bounds
-- Document IDs validated via `^[a-zA-Z0-9_-]{3,80}$`.
-- Strings bounded cleanly (`judul <= 180`, `message <= 3000`, `sinopsis <= 8000`, `specs <= 30 items`).
-- Server timestamps (`request.time`) strictly required for `createdAt` / `updatedAt` / `submittedAt`.
+- Document IDs validated via `^[a-zA-Z0-9_-]{3,80}$` on all single-document operations (`get`, `create`, `update`, `delete`).
+- Strings and arrays bounded cleanly (`judul <= 200`, `message <= 3000`, `sinopsis <= 10000`, `specs <= 35 items`, `portfolio <= 100`, `testimonials <= 100`, `whatsappLogs <= 50`, `gmailDispatchLogs <= 50`).
+- Server timestamps (`request.time`) strictly required for `createdAt` / `updatedAt` / `submittedAt` on client & project records.
 - Subcollections used for `confirmations` and `notes` to prevent unbounded parent document arrays.
+- Strict `hasOnly` allowlisting enforced on `/config/{docId}` and `/admins/workspace` so ghost fields or oversized arrays are rejected.
 
-## 3. Dirty Dozen Attack Payloads (Must All Be REJECTED by Rules)
+## 3. Dirty Dozen+ Attack Payloads (Must All Be REJECTED by Rules)
 1. **Unauthenticated PII / Project Read**: Anonymous request attempts `get(/projects/{id})` or `list(/users)` -> DENY.
 2. **Cross-Tenant Project Read**: Client B attempts `get(/projects/{clientAProjectId})` -> DENY.
 3. **Client Enumeration (List /users)**: Client A attempts `list(/users)` -> DENY.
@@ -30,3 +31,4 @@
 10. **Cross-Tenant Subcollection Injection**: Client B writes confirmation/note under Client A's project -> DENY.
 11. **Notification Tampering / Spam**: Client A sends notification with `recipientRole: 'client'` to Client B or marks admin notification as read -> DENY.
 12. **Catalog / Public Content Defacement**: Client A attempts to overwrite `/config/catalog` or `/config/siteContent` -> DENY.
+13. **Workspace Config Read/Tamper or Ghost Field Injection**: Client A reads `/admins/workspace` or an update injects unknown fields / >50 log entries -> DENY.

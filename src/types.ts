@@ -206,6 +206,26 @@ export interface WhatsAppDispatchLog {
   sentAt: string;
 }
 
+export interface GmailDispatchLog {
+  id: string;
+  projectId: string;
+  recipientEmail: string;
+  recipientName: string;
+  kind: 'order_report' | 'manual';
+  subject: string;
+  sentAt: string;
+}
+
+export interface BatchSyncResult {
+  config: WorkspaceSyncConfig;
+  syncedProjects: number;
+  syncedClients: number;
+  syncedDeadlines: number;
+  createdDocs: number;
+  createdSlides: number;
+  archivedRecapName?: string;
+}
+
 export interface WorkspaceSyncConfig {
   driveFolderId?: string;
   driveFolderUrl?: string;
@@ -218,11 +238,16 @@ export interface WorkspaceSyncConfig {
   lastDriveArchiveAt?: string;
   syncedEventIds?: Record<string, string>;
   projectDocIds?: Record<string, WorkspaceDocRef>;
+  projectBriefDocs?: Record<string, WorkspaceDocRef>;
+  projectContractDocs?: Record<string, WorkspaceDocRef>;
+  projectDriveFolderIds?: Record<string, { id: string; url: string }>;
   projectSlideIds?: Record<string, WorkspaceSlideRef>;
   studioPortfolioDeckId?: string;
   studioPortfolioDeckUrl?: string;
   studioPortfolioDeckUpdatedAt?: string;
   whatsappLogs?: WhatsAppDispatchLog[];
+  sentOrderReportIds?: Record<string, string>;
+  gmailDispatchLogs?: GmailDispatchLog[];
   updatedAt?: string;
 }
 
@@ -240,6 +265,7 @@ export interface CalendarEventItem {
   summary: string;
   description?: string;
   htmlLink?: string;
+  hangoutLink?: string;
   start: { dateTime?: string; date?: string };
   end: { dateTime?: string; date?: string };
   attendees?: { email: string; displayName?: string; responseStatus?: string }[];
