@@ -150,7 +150,7 @@ export function DocumentsModal({ project, kind, onClose }: DocumentsModalProps) 
                 <StudioBrandLogo kind="full" variant="auto" className="w-16 h-16 shrink-0" />
                 <div>
                   <h1 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                    PrangArt Lab — Music Production Studio
+                    PrangArt Lab — Music Composition & Production
                   </h1>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     {settings?.studioAddress || 'Samarinda, Kalimantan Timur, Indonesia'} ·{' '}

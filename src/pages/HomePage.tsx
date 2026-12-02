@@ -78,7 +78,7 @@ export function HomePage() {
                 </div>
                 <div className="space-y-1">
                   <p className="text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-400 tracking-wide">
-                    PrangArt Lab · Music Production Studio
+                    PrangArt Lab · Music Composition & Production
                   </p>
                   <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
                     Kalimantan Timur · Indonesia

@@ -1,4 +1,4 @@
-# Security Specification: PrangArt Lab Music Production Studio
+# Security Specification: PrangArt Lab Music Composition & Production
 
 ## 1. Roles & Trust Boundaries
 - **Public (Unauthenticated)**: Can only read non-PII catalog (`/config/catalog`), public studio portfolio/testimonials/contact settings (`/config/siteContent`), and health check (`/test/connection`). Cannot read or list `/users`, `/projects`, `/admins`, or `/notifications`.

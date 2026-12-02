@@ -221,7 +221,7 @@ function drawPdfHeader(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
   doc.setTextColor(100, 116, 139);
-  doc.text('Music Production, Tari & Transkripsi Notasi Studio', textX, 20.5);
+  doc.text('Music Composition & Production, Tari & Transkripsi Notasi Studio', textX, 20.5);
   const contactLine = `${settings?.studioAddress || 'Samarinda, Kalimantan Timur'} · ${
     settings?.studioEmail || 'prangart.lab@gmail.com'
   }${settings?.studioWhatsApp ? ` · WA ${settings.studioWhatsApp}` : ''}`;

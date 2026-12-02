@@ -1,4 +1,4 @@
-# PrangArt Lab — Music Production Studio
+# PrangArt Lab — Music Composition & Production
 
 Platform produksi musik tari, aransemen musik non-tari, transkripsi notasi, Ruang Klien terintegrasi, dan Panel **Admin PrangArt Lab** berbasis **React + Vite + Express** dengan persistensi **Firebase / Firestore** serta integrasi **Google Workspace** dan **Gemini AI**.
 
