@@ -72,9 +72,7 @@ Proyek ini menggunakan React + Vite + TypeScript sehingga GitHub Pages tidak dap
 
 > Catatan: Pada hosting statis GitHub Pages (tanpa backend Express), seluruh fitur Firebase, Google Workspace, WhatsApp gratis (`wa.me`), dan unduh PDF berjalan langsung di browser. Fitur proxy server-side Gemini (`/api/ai/synopsis`) aktif saat dijalankan di server Node.js/Cloud Run.
 
-### Secrets Opsional untuk Auto-Deploy Cloud Run (GitHub Actions)
+### Alur GitHub Actions
 
-Workflow `.github/workflows/deploy.yml` menjalankan verifikasi (`lint`, aturan Firestore, `build`, dan smoke test) pada setiap push. Jika ingin menjalankan deploy ke Cloud Run lewat **Actions → CI Verify & Optional Cloud Run Deploy → Run workflow** (centang opsi deploy Cloud Run), tambahkan GitHub Repository Secrets berikut:
-- `GCP_PROJECT_ID`
-- `GCP_WORKLOAD_IDENTITY_PROVIDER`
-- `GCP_SERVICE_ACCOUNT`
+- **Deploy to GitHub Pages** (`.github/workflows/pages.yml`): Otomatis membangun bundle Vite dengan `--legacy-peer-deps` dan `VITE_BASE_PATH` sesuai nama repositori lalu mempublikasikannya ke GitHub Pages.
+- **CI Verify PrangArt Lab** (`.github/workflows/deploy.yml`): Otomatis menjalankan `npm run lint`, `npx eslint firestore.rules`, `npm run build`, dan smoke test server Express pada setiap push ke `main`.
