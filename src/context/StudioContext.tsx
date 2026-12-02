@@ -159,6 +159,22 @@ interface StudioContextValue {
       finishingDate?: string;
       finishingNotes?: string;
       adminReply?: string;
+      judul?: string;
+      durasi?: string;
+      serviceLine?: ServiceLineKey;
+      serviceLineLabel?: string;
+      packageKey?: string;
+      packageName?: string;
+      hasVocalAddon?: boolean;
+      addonAmount?: number;
+      sorakOption?: string | null;
+      totalPrice?: number;
+      dpAmount?: number;
+      remainingAmount?: number;
+      specs?: Project['specs'];
+      videoLink?: string;
+      sinopsis?: string;
+      specUpdateNote?: string;
     }
   ) => Promise<Project>;
   adminDeleteProject: (projectId: string) => Promise<void>;
@@ -1641,6 +1657,22 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       finishingDate?: string;
       finishingNotes?: string;
       adminReply?: string;
+      judul?: string;
+      durasi?: string;
+      serviceLine?: ServiceLineKey;
+      serviceLineLabel?: string;
+      packageKey?: string;
+      packageName?: string;
+      hasVocalAddon?: boolean;
+      addonAmount?: number;
+      sorakOption?: string | null;
+      totalPrice?: number;
+      dpAmount?: number;
+      remainingAmount?: number;
+      specs?: Project['specs'];
+      videoLink?: string;
+      sinopsis?: string;
+      specUpdateNote?: string;
     }
   ): Promise<Project> => {
     const user = auth.currentUser;
@@ -1682,6 +1714,83 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       notifTitle = `Pelunasan 100% Terverifikasi: ${project.judul}`;
       notifMsg = 'Bukti Lunas / Kuitansi Resmi dan akses Master File kini terbuka di Ruang Klien.';
     } else {
+      let specsEdited = false;
+
+      if (typeof payload.judul === 'string') {
+        const cleanJudul = payload.judul.trim().slice(0, 200);
+        if (!cleanJudul) throw new Error('Judul karya tidak boleh kosong.');
+        patch.judul = cleanJudul;
+        specsEdited = true;
+      }
+      if (typeof payload.durasi === 'string') {
+        const cleanDurasi = payload.durasi.trim().slice(0, 40);
+        if (!cleanDurasi) throw new Error('Durasi karya tidak boleh kosong.');
+        patch.durasi = cleanDurasi;
+        specsEdited = true;
+      }
+      if (payload.serviceLine && ['tari', 'digital', 'transkripsi'].includes(payload.serviceLine)) {
+        patch.serviceLine = payload.serviceLine;
+        specsEdited = true;
+      }
+      if (typeof payload.serviceLineLabel === 'string' && payload.serviceLineLabel.trim()) {
+        patch.serviceLineLabel = payload.serviceLineLabel.trim().slice(0, 80);
+        specsEdited = true;
+      }
+      if (typeof payload.packageKey === 'string' && payload.packageKey.trim()) {
+        patch.packageKey = payload.packageKey.trim().slice(0, 40);
+        specsEdited = true;
+      }
+      if (typeof payload.packageName === 'string' && payload.packageName.trim()) {
+        patch.packageName = payload.packageName.trim().slice(0, 140);
+        specsEdited = true;
+      }
+      if (typeof payload.hasVocalAddon === 'boolean') {
+        patch.hasVocalAddon = payload.hasVocalAddon;
+        specsEdited = true;
+      }
+      if (typeof payload.addonAmount === 'number' && Number.isFinite(payload.addonAmount)) {
+        patch.addonAmount = Math.max(0, Math.round(payload.addonAmount));
+        specsEdited = true;
+      }
+      if (payload.sorakOption !== undefined) {
+        patch.sorakOption = payload.sorakOption ? String(payload.sorakOption).trim().slice(0, 120) : null;
+        specsEdited = true;
+      }
+      if (typeof payload.totalPrice === 'number' && Number.isFinite(payload.totalPrice)) {
+        const safeTotal = Math.round(payload.totalPrice);
+        if (safeTotal <= 0) throw new Error('Total biaya proyek harus lebih besar dari Rp0.');
+        patch.totalPrice = safeTotal;
+        const safeDp =
+          typeof payload.dpAmount === 'number' && Number.isFinite(payload.dpAmount)
+            ? Math.max(0, Math.round(payload.dpAmount))
+            : Math.round(safeTotal / 2);
+        const safeRemaining =
+          typeof payload.remainingAmount === 'number' && Number.isFinite(payload.remainingAmount)
+            ? Math.max(0, Math.round(payload.remainingAmount))
+            : Math.max(0, safeTotal - safeDp);
+        patch.dpAmount = safeDp;
+        patch.remainingAmount = safeRemaining;
+        specsEdited = true;
+      }
+      if (Array.isArray(payload.specs)) {
+        patch.specs = payload.specs
+          .map((item) => ({
+            key: String(item?.key || '').trim().slice(0, 120),
+            val: String(item?.val || '').trim().slice(0, 1000),
+          }))
+          .filter((item) => item.key.length > 0 && item.val.length > 0)
+          .slice(0, 35);
+        specsEdited = true;
+      }
+      if (typeof payload.videoLink === 'string') {
+        patch.videoLink = payload.videoLink.trim().slice(0, 1000) || null;
+        specsEdited = true;
+      }
+      if (typeof payload.sinopsis === 'string') {
+        patch.sinopsis = payload.sinopsis.trim().slice(0, 10000);
+        specsEdited = true;
+      }
+
       if (typeof payload.productionStatus === 'string' && DEFAULT_MILESTONES.includes(payload.productionStatus)) {
         patch.productionStatus = payload.productionStatus;
         if (payload.productionStatus === DEFAULT_MILESTONES[6] && !project.finishingDate && typeof payload.finishingDate !== 'string') {
@@ -1719,6 +1828,14 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           notifTitle = `Catatan Finishing Diperbarui: ${project.judul}`;
           notifMsg = `Admin mencatat: "${cleanFinishingNotes.slice(0, 140)}${cleanFinishingNotes.length > 140 ? '…' : ''}"`;
         }
+      }
+      if (specsEdited && !notifTitle) {
+        const finalTitle = typeof patch.judul === 'string' ? patch.judul : project.judul;
+        notifType = 'STATUS_UPDATED';
+        notifTitle = `Spesifikasi Proyek Diperbarui: ${finalTitle}`;
+        notifMsg =
+          payload.specUpdateNote?.trim().slice(0, 300) ||
+          'Admin memperbarui rincian paket, tarif, atau spesifikasi teknis proyek Anda di Ruang Klien.';
       }
     }
 
@@ -1853,9 +1970,28 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           : siteContent?.settings ?? DEFAULT_SITE_CONTENT.settings,
       };
 
+      const sanitizedPortfolio = (content.portfolio ?? base.portfolio).slice(0, 100).map((item) => ({
+        id: String(item.id || `pf-${Date.now()}`),
+        title: String(item.title || '').trim().slice(0, 180),
+        category: (item.category || 'Musik Tari') as SiteContent['portfolio'][number]['category'],
+        culture: String(item.culture || '').trim().slice(0, 140),
+        duration: String(item.duration || '00:00').trim().slice(0, 40),
+        year: String(item.year || new Date().getFullYear()).trim().slice(0, 20),
+        audioDemoUrl: String(item.audioDemoUrl || '').trim().slice(0, 500),
+        description: String(item.description || '').trim().slice(0, 1000),
+      }));
+
+      const sanitizedTestimonials = (content.testimonials ?? base.testimonials).slice(0, 100).map((t) => ({
+        id: String(t.id || `tm-${Date.now()}`),
+        name: String(t.name || '').trim().slice(0, 140),
+        role: String(t.role || '').trim().slice(0, 140),
+        quote: String(t.quote || '').trim().slice(0, 1500),
+        outcome: String(t.outcome || '').trim().slice(0, 180),
+      }));
+
       const merged: SiteContent = {
-        portfolio: content.portfolio ?? base.portfolio,
-        testimonials: content.testimonials ?? base.testimonials,
+        portfolio: sanitizedPortfolio,
+        testimonials: sanitizedTestimonials,
         settings: content.settings ? { ...base.settings, ...content.settings } : base.settings,
       };
 

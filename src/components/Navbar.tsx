@@ -86,7 +86,7 @@ export function Navbar() {
               Portofolio
             </NavLink>
             <NavLink to="/pemesanan" className={navLinkClass}>
-              Pemesanan
+              {isAdmin ? 'Edit Spesifikasi' : 'Pemesanan'}
             </NavLink>
             {isLoggedIn && (
               <NavLink to={dashboardPath} className={navLinkClass}>
@@ -261,7 +261,7 @@ export function Navbar() {
             }`
           }
         >
-          Pemesanan
+          {isAdmin ? 'Spesifikasi' : 'Pemesanan'}
         </NavLink>
         {isLoggedIn ? (
           <NavLink

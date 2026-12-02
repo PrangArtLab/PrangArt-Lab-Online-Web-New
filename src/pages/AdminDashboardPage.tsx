@@ -7,6 +7,7 @@ import {
   Cloud,
   Download,
   ExternalLink,
+  FileSliders,
   FileSpreadsheet,
   FileText,
   FolderKanban,
@@ -33,6 +34,7 @@ import { useNavigate } from 'react-router-dom';
 import { AdminWorkspacePanel, type WorkspaceSubSection } from '../components/AdminWorkspacePanel';
 import { ClientAuthCard } from '../components/ClientAuthCard';
 import { DocumentsModal, type DocumentModalKind } from '../components/DocumentsModal';
+import { PortfolioManagerPanel } from '../components/PortfolioManagerPanel';
 import { TRACKER_MILESTONES, useStudio } from '../context/StudioContext';
 import {
   formatDateShortID,
@@ -44,7 +46,7 @@ import {
   safeExternalUrl,
 } from '../lib/format';
 import { downloadMasterRecapPdf, downloadOrderDataPdf } from '../lib/pdfExport';
-import type { PortfolioItem, Project, ServiceCatalog, ServiceLineKey, StudioSettings, TestimonialItem } from '../types';
+import type { Project, ServiceCatalog, ServiceLineKey, StudioSettings, TestimonialItem } from '../types';
 
 type AdminTab = 'overview' | 'projects' | 'recap' | 'workspace' | 'catalog' | 'content' | 'clients';
 
@@ -152,16 +154,6 @@ export function AdminDashboardPage() {
   const [catalogSaving, setCatalogSaving] = useState(false);
 
   // Site Content & Settings draft state (Text-only Portfolio, Zero Images)
-  const [editingPortfolioId, setEditingPortfolioId] = useState<string | null>(null);
-  const [newPortfolio, setNewPortfolio] = useState<Omit<PortfolioItem, 'id'>>({
-    title: '',
-    category: 'Musik Tari',
-    culture: '',
-    duration: '05:00',
-    year: String(new Date().getFullYear()),
-    audioDemoUrl: '',
-    description: '',
-  });
   const [editingTestimonialId, setEditingTestimonialId] = useState<string | null>(null);
   const [newTestimonial, setNewTestimonial] = useState<Omit<TestimonialItem, 'id'>>({
     name: '',
@@ -485,76 +477,6 @@ export function AdminDashboardPage() {
     }
   };
 
-  const resetPortfolioForm = () => {
-    setEditingPortfolioId(null);
-    setNewPortfolio({
-      title: '',
-      category: 'Musik Tari',
-      culture: '',
-      duration: '05:00',
-      year: String(new Date().getFullYear()),
-      audioDemoUrl: '',
-      description: '',
-    });
-  };
-
-  const handleSavePortfolioItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!siteContent || contentSaving) return;
-    if (!newPortfolio.title.trim()) {
-      showToast('Judul Kosong', 'Masukkan judul karya portofolio terlebih dahulu.', 'error');
-      return;
-    }
-    if (newPortfolio.audioDemoUrl?.trim() && !safeExternalUrl(newPortfolio.audioDemoUrl.trim())) {
-      showToast('Tautan Demo Tidak Valid', 'Gunakan tautan URL yang diawali https:// atau http://.', 'error');
-      return;
-    }
-    setContentSaving(true);
-    try {
-      const cleanItem: Omit<PortfolioItem, 'id'> = {
-        ...newPortfolio,
-        title: newPortfolio.title.trim(),
-        culture: newPortfolio.culture.trim(),
-        duration: newPortfolio.duration.trim(),
-        year: newPortfolio.year.trim(),
-        audioDemoUrl: newPortfolio.audioDemoUrl?.trim() || '',
-        description: newPortfolio.description.trim(),
-      };
-      if (editingPortfolioId) {
-        const updatedList = siteContent.portfolio.map((item) =>
-          item.id === editingPortfolioId ? { ...cleanItem, id: editingPortfolioId } : item
-        );
-        await saveAdminSiteContent({ portfolio: updatedList });
-      } else {
-        const nextItem: PortfolioItem = {
-          ...cleanItem,
-          id: `pf-${Date.now()}`,
-        };
-        await saveAdminSiteContent({ portfolio: [nextItem, ...siteContent.portfolio] });
-      }
-      resetPortfolioForm();
-    } catch (err: unknown) {
-      showToast('Gagal Simpan Portofolio', err instanceof Error ? err.message : 'Error', 'error');
-    } finally {
-      setContentSaving(false);
-    }
-  };
-
-  const handleRemovePortfolio = async (id: string) => {
-    if (!siteContent) return;
-    setContentSaving(true);
-    try {
-      await saveAdminSiteContent({
-        portfolio: siteContent.portfolio.filter((p) => p.id !== id),
-      });
-      if (editingPortfolioId === id) resetPortfolioForm();
-    } catch (err: unknown) {
-      showToast('Gagal Hapus Portofolio', err instanceof Error ? err.message : 'Error', 'error');
-    } finally {
-      setContentSaving(false);
-    }
-  };
-
   const resetTestimonialForm = () => {
     setEditingTestimonialId(null);
     setNewTestimonial({ name: '', role: '', quote: '', outcome: '' });
@@ -645,7 +567,6 @@ export function AdminDashboardPage() {
     setContentSaving(true);
     try {
       await resetAdminSiteContent();
-      resetPortfolioForm();
       resetTestimonialForm();
     } catch (err: unknown) {
       showToast('Gagal Kosongkan Konten', err instanceof Error ? err.message : 'Error', 'error');
@@ -1350,6 +1271,14 @@ export function AdminDashboardPage() {
                             >
                               <FileText className="w-3.5 h-3.5" />
                               <span>Brief / Rincian</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/pemesanan?tab=projects&projectId=${p.id}`)}
+                              className="px-3 py-2 rounded-xl border border-indigo-300/90 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:border-indigo-500 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <FileSliders className="w-3.5 h-3.5" />
+                              <span>Edit Spek</span>
                             </button>
                             <button
                               type="button"
@@ -2476,142 +2405,8 @@ export function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-14px_rgba(15,23,42,0.09)] dark:shadow-none p-6 space-y-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base font-display font-bold text-slate-950 dark:text-slate-100">
-                      Kelola Portofolio Manual ({siteContent.portfolio.length})
-                    </h2>
-                    {editingPortfolioId && (
-                      <button
-                        type="button"
-                        onClick={resetPortfolioForm}
-                        className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                      >
-                        Batalkan Edit
-                      </button>
-                    )}
-                  </div>
-                  <form onSubmit={handleSavePortfolioItem} className="space-y-3">
-                    <input
-                      required
-                      value={newPortfolio.title}
-                      onChange={(e) => setNewPortfolio((p) => ({ ...p, title: e.target.value }))}
-                      placeholder="Judul karya portofolio *"
-                      className={inputCls}
-                    />
-                    <div className="grid grid-cols-2 gap-3">
-                      <select
-                        value={newPortfolio.category}
-                        onChange={(e) =>
-                          setNewPortfolio((p) => ({
-                            ...p,
-                            category: e.target.value as PortfolioItem['category'],
-                          }))
-                        }
-                        className={inputCls}
-                      >
-                        <option value="Musik Tari">Musik Tari</option>
-                        <option value="Musik Non-Tari">Musik Non-Tari</option>
-                        <option value="Transkripsi">Transkripsi</option>
-                      </select>
-                      <input
-                        required
-                        value={newPortfolio.culture}
-                        onChange={(e) => setNewPortfolio((p) => ({ ...p, culture: e.target.value }))}
-                        placeholder="Budaya / Gaya Musik *"
-                        className={inputCls}
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <input
-                        required
-                        value={newPortfolio.duration}
-                        onChange={(e) => setNewPortfolio((p) => ({ ...p, duration: e.target.value }))}
-                        placeholder="Durasi (05:30)"
-                        className={`${inputCls} font-mono`}
-                      />
-                      <input
-                        required
-                        value={newPortfolio.year}
-                        onChange={(e) => setNewPortfolio((p) => ({ ...p, year: e.target.value }))}
-                        placeholder="Tahun"
-                        className={`${inputCls} font-mono`}
-                      />
-                    </div>
-                    <input
-                      type="url"
-                      value={newPortfolio.audioDemoUrl || ''}
-                      onChange={(e) => setNewPortfolio((p) => ({ ...p, audioDemoUrl: e.target.value }))}
-                      placeholder="Tautan Pratinjau Audio (Opsional, https://...)"
-                      className={inputCls}
-                    />
-                    <textarea
-                      required
-                      rows={2}
-                      value={newPortfolio.description}
-                      onChange={(e) => setNewPortfolio((p) => ({ ...p, description: e.target.value }))}
-                      placeholder="Deskripsi singkat karya *"
-                      className={inputCls}
-                    />
-                    <button
-                      type="submit"
-                      disabled={contentSaving}
-                      className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{editingPortfolioId ? 'Simpan Perubahan Portofolio' : 'Tambah Portofolio'}</span>
-                    </button>
-                  </form>
-
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800 pt-2">
-                    {siteContent.portfolio.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-4 text-center">
-                        Portofolio masih kosong. Gunakan formulir di atas untuk mengisi karya secara manual.
-                      </p>
-                    ) : (
-                      siteContent.portfolio.map((item) => (
-                        <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                          <div className="min-w-0">
-                            <strong className="text-slate-900 dark:text-slate-100 block truncate">{item.title}</strong>
-                            <span className="text-slate-500">
-                              {item.category} · {item.duration} · {item.year}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPortfolioId(item.id);
-                                setNewPortfolio({
-                                  title: item.title,
-                                  category: item.category,
-                                  culture: item.culture,
-                                  duration: item.duration,
-                                  year: item.year,
-                                  audioDemoUrl: item.audioDemoUrl || '',
-                                  description: item.description,
-                                });
-                              }}
-                              className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={contentSaving}
-                              onClick={() => void handleRemovePortfolio(item.id)}
-                              className="text-red-600 dark:text-red-400 font-semibold hover:underline cursor-pointer"
-                            >
-                              Hapus
-                            </button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                <PortfolioManagerPanel showList />
 
                 <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-14px_rgba(15,23,42,0.09)] dark:shadow-none p-6 space-y-5">
                   <div className="flex items-center justify-between gap-2">

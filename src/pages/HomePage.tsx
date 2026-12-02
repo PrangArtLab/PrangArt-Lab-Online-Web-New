@@ -97,7 +97,7 @@ export function HomePage() {
                   to="/pemesanan"
                   className="px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 shadow-[0_8px_20px_-6px_rgba(79,70,229,0.5)] dark:shadow-none text-white text-sm font-semibold transition-all inline-flex items-center gap-2 whitespace-nowrap"
                 >
-                  <span>Mulai Pemesanan</span>
+                  <span>{adminToken ? 'Edit Spesifikasi & Katalog' : 'Mulai Pemesanan'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
                 {adminToken || clientUser ? (
@@ -206,7 +206,7 @@ export function HomePage() {
                     onClick={() => handleSelectService(svc.key)}
                     className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:underline inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <span>Pilih & Hitung Estimasi</span>
+                    <span>{adminToken ? 'Edit Tarif & Paket' : 'Pilih & Hitung Estimasi'}</span>
                     <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                   </button>
                 </div>
@@ -352,7 +352,7 @@ export function HomePage() {
               to="/pemesanan"
               className="px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
             >
-              Isi Formulir Pesanan
+              {adminToken ? 'Kelola Katalog & Spesifikasi' : 'Isi Formulir Pesanan'}
             </Link>
             <button
               type="button"

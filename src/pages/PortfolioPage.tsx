@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { PortfolioManagerPanel } from '../components/PortfolioManagerPanel';
 import { useStudio } from '../context/StudioContext';
 import { safeExternalUrl } from '../lib/format';
+import type { PortfolioItem } from '../types';
 
 type PortfolioFilter = 'Semua' | 'Musik Tari' | 'Musik Non-Tari' | 'Transkripsi';
 
 const FILTER_KEY = 'pal_portfolio_filter';
 
 export function PortfolioPage() {
-  const { siteContent } = useStudio();
+  const { siteContent, adminToken, saveAdminSiteContent, showToast } = useStudio();
   const [filter, setFilter] = useState<PortfolioFilter>(() => {
     try {
       const saved = localStorage.getItem(FILTER_KEY) as PortfolioFilter | null;
@@ -20,6 +23,13 @@ export function PortfolioPage() {
     }
     return 'Semua';
   });
+
+  const [editingItem, setEditingItem] = useState<PortfolioItem | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+
+  const isAdmin = Boolean(adminToken);
 
   useEffect(() => {
     try {
@@ -34,6 +44,25 @@ export function PortfolioPage() {
     filter === 'Semua' ? items : items.filter((item) => item.category === filter);
 
   const categories: PortfolioFilter[] = ['Semua', 'Musik Tari', 'Musik Non-Tari', 'Transkripsi'];
+
+  const handleDeleteCard = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await saveAdminSiteContent({
+        portfolio: items.filter((item) => item.id !== id),
+      });
+      setConfirmDeleteId(null);
+      if (editingItem?.id === id) setEditingItem(null);
+    } catch (err: unknown) {
+      showToast(
+        'Gagal Menghapus Portofolio',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat menghapus.',
+        'error'
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="bg-slate-50 dark:bg-slate-950">
@@ -74,17 +103,31 @@ export function PortfolioPage() {
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14 space-y-10 pb-24">
+        {isAdmin && (
+          <div ref={editorRef}>
+            <PortfolioManagerPanel
+              externalEditItem={editingItem}
+              onClearExternalEdit={() => setEditingItem(null)}
+              showList={false}
+            />
+          </div>
+        )}
+
         {filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none p-12 text-center space-y-3">
             <p className="text-sm font-semibold text-slate-800 dark:text-slate-300">
               {items.length === 0
-                ? 'Daftar portofolio publik belum dipublikasikan. Studio sedang mengkurasi karya pilihan terbaru.'
+                ? isAdmin
+                  ? 'Portofolio masih kosong. Gunakan formulir Editor Admin di atas untuk menambahkan karya pertama.'
+                  : 'Daftar portofolio publik belum dipublikasikan. Studio sedang mengkurasi karya pilihan terbaru.'
                 : `Belum ada karya portofolio pada kategori "${filter}".`}
             </p>
             {items.length === 0 ? (
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Anda tetap dapat mengajukan proyek atau berkonsultasi langsung melalui formulir pemesanan.
-              </p>
+              !isAdmin && (
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Anda tetap dapat mengajukan proyek atau berkonsultasi langsung melalui formulir pemesanan.
+                </p>
+              )
             ) : filter !== 'Semua' ? (
               <button
                 type="button"
@@ -122,24 +165,74 @@ export function PortfolioPage() {
                     </p>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                    <span className="font-mono text-slate-600 dark:text-slate-400 tabular-nums">Tahun {item.year}</span>
-                    {demoUrl ? (
-                      <a
-                        href={demoUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-indigo-700 dark:text-indigo-400 hover:underline"
-                      >
-                        Dengar Pratinjau
-                      </a>
-                    ) : (
-                      <Link
-                        to="/pemesanan"
-                        className="font-semibold text-indigo-700 dark:text-indigo-400 hover:underline"
-                      >
-                        Pesan Karya Serupa
-                      </Link>
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+                        Tahun {item.year}
+                      </span>
+                      {demoUrl ? (
+                        <a
+                          href={demoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-indigo-700 dark:text-indigo-400 hover:underline"
+                        >
+                          Dengar Pratinjau
+                        </a>
+                      ) : !isAdmin ? (
+                        <Link
+                          to="/pemesanan"
+                          className="font-semibold text-indigo-700 dark:text-indigo-400 hover:underline"
+                        >
+                          Pesan Karya Serupa
+                        </Link>
+                      ) : null}
+                    </div>
+
+                    {isAdmin && (
+                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingItem(item);
+                            setConfirmDeleteId(null);
+                            editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          className="inline-flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit Karya</span>
+                        </button>
+
+                        {confirmDeleteId === item.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingId === item.id}
+                              onClick={() => void handleDeleteCard(item.id)}
+                              className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              {deletingId === item.id ? 'Menghapus...' : 'Yakin Hapus'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            className="inline-flex items-center gap-1.5 font-semibold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </article>
@@ -151,3 +244,4 @@ export function PortfolioPage() {
     </div>
   );
 }
+
