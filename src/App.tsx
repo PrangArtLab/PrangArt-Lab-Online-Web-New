@@ -23,11 +23,14 @@ function ScrollToTop() {
 }
 
 export default function App() {
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const routerBase = baseUrl === '/' ? undefined : baseUrl.replace(/\/+$/, '');
+
   return (
     <ErrorBoundary>
       <ThemeProvider>
         <StudioProvider>
-          <BrowserRouter>
+          <BrowserRouter basename={routerBase}>
             <ScrollToTop />
             <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
               <Navbar />

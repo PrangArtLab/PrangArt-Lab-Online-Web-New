@@ -15,8 +15,9 @@ export function StudioBrandLogo({
   className = 'w-12 h-12',
   alt = 'Logo PrangArt Lab',
 }: StudioBrandLogoProps) {
-  const darkSrc = kind === 'emblem' ? '/assets/brand/emblem-dark.png' : '/assets/brand/logo-dark.png';
-  const lightSrc = kind === 'emblem' ? '/assets/brand/emblem-light.png' : '/assets/brand/logo-light.png';
+  const base = import.meta.env.BASE_URL || '/';
+  const darkSrc = kind === 'emblem' ? `${base}assets/brand/emblem-dark.png` : `${base}assets/brand/logo-dark.png`;
+  const lightSrc = kind === 'emblem' ? `${base}assets/brand/emblem-light.png` : `${base}assets/brand/logo-light.png`;
 
   if (variant === 'dark-ink') {
     return (

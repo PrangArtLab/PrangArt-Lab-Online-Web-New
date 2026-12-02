@@ -29,7 +29,8 @@ async function loadBrandLogoDataUrl(): Promise<string | null> {
   if (cachedLogoDataUrl !== undefined) return cachedLogoDataUrl;
   if (typeof window === 'undefined') return null;
   try {
-    const res = await fetch('/assets/brand/logo-dark.png', { cache: 'force-cache' });
+    const base = import.meta.env.BASE_URL || '/';
+    const res = await fetch(`${base}assets/brand/logo-dark.png`, { cache: 'force-cache' });
     if (!res.ok) throw new Error('Logo HTTP error');
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);

@@ -61,9 +61,20 @@ git branch -M main
 git push -u origin main
 ```
 
+### Deploy ke GitHub Pages (Agar Tidak Blank Page)
+
+Proyek ini menggunakan React + Vite + TypeScript sehingga GitHub Pages tidak dapat menyajikan folder root secara langsung dari branch `main`. Workflow otomatis sudah tersedia pada `.github/workflows/pages.yml` (mengatur `VITE_BASE_PATH` sesuai nama repositori dan menyalin `dist/404.html` untuk SPA routing).
+
+1. Di repositori GitHub Anda, buka **Settings → Pages**.
+2. Pada **Build and deployment → Source**, pilih **GitHub Actions** (bukan *Deploy from a branch*).
+3. Push ke branch `main` atau jalankan workflow **Deploy to GitHub Pages** secara manual dari tab **Actions**.
+4. Tambahkan domain GitHub Pages Anda (misalnya `username.github.io`) ke **Firebase Console → Authentication → Settings → Authorized domains** agar login Google dan Ruang Klien berfungsi normal.
+
+> Catatan: Pada hosting statis GitHub Pages (tanpa backend Express), seluruh fitur Firebase, Google Workspace, WhatsApp gratis (`wa.me`), dan unduh PDF berjalan langsung di browser. Fitur proxy server-side Gemini (`/api/ai/synopsis`) aktif saat dijalankan di server Node.js/Cloud Run.
+
 ### Secrets Opsional untuk Auto-Deploy Cloud Run (GitHub Actions)
 
-Jika ingin mengaktifkan job `deploy` pada `.github/workflows/deploy.yml`, tambahkan GitHub Repository Secrets berikut:
+Jika ingin mengaktifkan job `deploy` ke Cloud Run pada `.github/workflows/deploy.yml`, atur Repository Variable `ENABLE_CLOUD_RUN_DEPLOY=true` dan tambahkan GitHub Repository Secrets berikut:
 - `GCP_PROJECT_ID`
 - `GCP_WORKLOAD_IDENTITY_PROVIDER`
 - `GCP_SERVICE_ACCOUNT`
