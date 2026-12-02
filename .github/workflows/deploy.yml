@@ -1,4 +1,4 @@
-name: Build & Deploy PrangArt Lab
+name: CI Verify & Optional Cloud Run Deploy
 
 on:
   push:
@@ -8,9 +8,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      deploy_cloud_run:
+        description: 'Deploy ke Google Cloud Run (memerlukan GitHub Secrets GCP)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: ci-verify-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -53,7 +59,7 @@ jobs:
           NODE_ENV: production
           PORT: 3099
         run: |
-          node server.ts &
+          npx tsx server.ts &
           SERVER_PID=$!
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
 
@@ -72,12 +78,8 @@ jobs:
   deploy:
     name: Deploy to Cloud Run
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ENABLE_CLOUD_RUN_DEPLOY == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_cloud_run == true
     runs-on: ubuntu-latest
-
-    env:
-      SERVICE_NAME: ${{ vars.CLOUD_RUN_SERVICE || 'prangart-lab-studio' }}
-      REGION: ${{ vars.CLOUD_RUN_REGION || 'asia-east1' }}
 
     steps:
       - name: Checkout repository
@@ -86,7 +88,7 @@ jobs:
       - name: Validate deployment secrets
         run: |
           if [ -z "${{ secrets.GCP_PROJECT_ID }}" ] || [ -z "${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ] || [ -z "${{ secrets.GCP_SERVICE_ACCOUNT }}" ]; then
-            echo "::error::Lengkapi GitHub Secrets (GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT) sebelum deploy."
+            echo "::error::Lengkapi GitHub Secrets (GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT) sebelum deploy Cloud Run."
             exit 1
           fi
 
@@ -101,8 +103,8 @@ jobs:
         id: deploy-run
         uses: google-github-actions/deploy-cloudrun@v2
         with:
-          service: ${{ env.SERVICE_NAME }}
-          region: ${{ env.REGION }}
+          service: prangart-lab-studio
+          region: asia-east1
           source: .
           flags: >-
             --allow-unauthenticated

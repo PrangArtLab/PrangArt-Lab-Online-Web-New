@@ -74,7 +74,7 @@ Proyek ini menggunakan React + Vite + TypeScript sehingga GitHub Pages tidak dap
 
 ### Secrets Opsional untuk Auto-Deploy Cloud Run (GitHub Actions)
 
-Jika ingin mengaktifkan job `deploy` ke Cloud Run pada `.github/workflows/deploy.yml`, atur Repository Variable `ENABLE_CLOUD_RUN_DEPLOY=true` dan tambahkan GitHub Repository Secrets berikut:
+Workflow `.github/workflows/deploy.yml` menjalankan verifikasi (`lint`, aturan Firestore, `build`, dan smoke test) pada setiap push. Jika ingin menjalankan deploy ke Cloud Run lewat **Actions → CI Verify & Optional Cloud Run Deploy → Run workflow** (centang opsi deploy Cloud Run), tambahkan GitHub Repository Secrets berikut:
 - `GCP_PROJECT_ID`
 - `GCP_WORKLOAD_IDENTITY_PROVIDER`
 - `GCP_SERVICE_ACCOUNT`
